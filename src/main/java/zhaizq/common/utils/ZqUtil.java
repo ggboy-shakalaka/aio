@@ -1,4 +1,4 @@
-package zhaizq.common.util;
+package zhaizq.common.utils;
 
 import lombok.extern.slf4j.Slf4j;
 
