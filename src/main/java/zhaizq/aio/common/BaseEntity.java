@@ -1,4 +1,4 @@
-package zhaizq.common;
+package zhaizq.aio.common;
 
 import lombok.Getter;
 import lombok.Setter;

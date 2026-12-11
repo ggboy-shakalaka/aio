@@ -5,13 +5,13 @@ import org.apache.ibatis.annotations.Param;
 import zhaizq.aio.message.entity.MessageTypeEnum;
 import zhaizq.aio.message.entity.MessageEntity;
 import zhaizq.aio.message.entity.MessageUnreadEntity;
-import zhaizq.common.LambdaMapper;
+import zhaizq.aio.common.BaseMapper;
 
 import java.util.Collection;
 import java.util.List;
 
 @Mapper
-public interface MessageMapper extends LambdaMapper<MessageEntity> {
+public interface MessageMapper extends BaseMapper<MessageEntity> {
     List<MessageUnreadEntity> selectUserUnread(@Param("userId") Long userId);
 
     int insertMessageUsers(@Param("messageId") Long messageId, @Param("userIds") Collection<Long> userIds);

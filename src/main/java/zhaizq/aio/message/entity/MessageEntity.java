@@ -3,7 +3,7 @@ package zhaizq.aio.message.entity;
 import com.baomidou.mybatisplus.annotation.TableName;
 import lombok.Getter;
 import lombok.Setter;
-import zhaizq.common.BaseEntity;
+import zhaizq.aio.common.BaseEntity;
 
 @Getter
 @Setter

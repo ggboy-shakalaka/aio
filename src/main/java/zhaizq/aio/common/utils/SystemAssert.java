@@ -1,4 +1,4 @@
-package zhaizq.common.utils;
+package zhaizq.aio.common.utils;
 
 import java.util.Collection;
 

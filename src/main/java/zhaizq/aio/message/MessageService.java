@@ -10,7 +10,7 @@ import zhaizq.aio.message.entity.MessageEntity;
 import zhaizq.aio.message.entity.MessageTypeEnum;
 import zhaizq.aio.message.entity.MessageUnreadEntity;
 import zhaizq.aio.message.mapper.MessageMapper;
-import zhaizq.common.utils.SystemAssert;
+import zhaizq.aio.common.utils.SystemAssert;
 
 import java.time.Duration;
 import java.time.LocalDateTime;

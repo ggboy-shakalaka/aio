@@ -1,4 +1,4 @@
-package zhaizq.common.utils;
+package zhaizq.aio.common.utils;
 
 import lombok.Getter;
 import lombok.RequiredArgsConstructor;
