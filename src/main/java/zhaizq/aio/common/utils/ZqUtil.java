@@ -1,12 +1,9 @@
 package zhaizq.aio.common.utils;
 
-import lombok.extern.slf4j.Slf4j;
-
 import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.function.Supplier;
 
-@Slf4j
 public class ZqUtil {
     /**
      * 逐个执行任务，捕获异常时记录警告并继续执行后续任务。
@@ -18,9 +15,7 @@ public class ZqUtil {
         for (ThrowRunnable throwRunnable : function) {
             try {
                 throwRunnable.run();
-            } catch (Exception e) {
-                log.warn("try error", e);
-            }
+            } catch (Exception ignore) {}
         }
     }
 
@@ -30,8 +25,7 @@ public class ZqUtil {
     public static <T> T getIgnoreEx(ThrowSupplier<T> function) {
         try {
             return function.get();
-        } catch (Exception e) {
-            log.warn("try error", e);
+        } catch (Exception ignore) {
             return null;
         }
     }
