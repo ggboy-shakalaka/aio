@@ -1,4 +1,5 @@
-/.idea/
-*.iml
+.idea
+target
 
-/target/
+*.iml
+data.db
