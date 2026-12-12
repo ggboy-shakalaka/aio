@@ -1,4 +1,4 @@
-package zhaizq.aio.common.utils;
+package zhaizq.aio.new_common.utils;
 
 import com.alibaba.fastjson2.JSON;
 import com.alibaba.fastjson2.JSONObject;
