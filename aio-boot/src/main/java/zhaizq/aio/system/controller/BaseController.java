@@ -1,5 +1,7 @@
 package zhaizq.aio.system.controller;
 
+import jakarta.servlet.http.HttpServletRequest;
+import jakarta.servlet.http.HttpServletResponse;
 import zhaizq.aio.system.mapper.entity.SystemUser;
 import zhaizq.aio.system.service.SystemLoginService;
 import lombok.AllArgsConstructor;
@@ -9,6 +11,10 @@ import org.springframework.beans.factory.annotation.Autowired;
 import java.util.Collection;
 
 public abstract class BaseController {
+    @Autowired
+    protected HttpServletRequest request;
+    @Autowired
+    protected HttpServletResponse response;
     @Autowired
     private SystemLoginService loginService;
 

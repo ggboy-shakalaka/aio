@@ -13,7 +13,11 @@ import java.net.URLEncoder;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.time.Duration;
+import java.util.Arrays;
+import java.util.HexFormat;
 import java.util.UUID;
 
 import static java.nio.charset.StandardCharsets.UTF_8;
@@ -29,10 +33,11 @@ public final class SsoClient {
     }
 
     public void auth(String redirectUri, HttpServletResponse response) {
-        String sid = UUID.randomUUID().toString();
+        String sso_tx_id = UUID.randomUUID().toString();
+        String sid = digest(sso_tx_id);
         String location = config.getServerUrl() + "/sso/auth?appKey=" + URLEncoder.encode(config.getAppKey(), UTF_8)
                 + "&sid=" + sid + "&redirectUri=" + URLEncoder.encode(redirectUri, UTF_8);
-        response.addCookie(transaction(sid, redirectUri.startsWith("https://"), 600));
+        response.addCookie(transaction(sid, sso_tx_id, redirectUri.startsWith("https://"), 600));
         response.setHeader("Cache-Control", "no-store");
         response.setStatus(HttpServletResponse.SC_FOUND);
         response.setHeader("Location", location);
@@ -47,8 +52,8 @@ public final class SsoClient {
         Cookie[] cookies = request.getCookies();
         if (cookies != null) {
             for (Cookie cookie : cookies) {
-                if (cookie.getName().equals("sso_tx_" + sid) && cookie.getValue().equals(sid)) {
-                    response.addCookie(transaction(sid, request.isSecure(), 0));
+                if (cookie.getName().equals("sso_tx_" + sid) && digest(cookie.getValue()).equals(sid)) {
+//                    response.addCookie(transaction(sid, request.isSecure(), 0));
                     return;
                 }
             }
@@ -93,13 +98,23 @@ public final class SsoClient {
         }
     }
 
-    private static Cookie transaction(String sid, boolean secure, int seconds) {
-        Cookie cookie = new Cookie("sso_tx_" + sid, sid);
+    private static Cookie transaction(String sid, String sso_tx_id, boolean secure, int seconds) {
+        Cookie cookie = new Cookie("sso_tx_" + sid, sso_tx_id);
         cookie.setHttpOnly(true);
         cookie.setSecure(secure);
         cookie.setAttribute("SameSite", "Lax");
         cookie.setPath("/");
         cookie.setMaxAge(seconds);
         return cookie;
+    }
+
+    /** sid 只暴露事务 ID 的 8 位摘要，原值留在 HttpOnly Cookie 里，回调时重新摘要比对。 */
+    private static String digest(String sso_tx_id) {
+        try {
+            byte[] digest = MessageDigest.getInstance("SHA-256").digest(sso_tx_id.getBytes(UTF_8));
+            return HexFormat.of().formatHex(digest, 0, 4);
+        } catch (NoSuchAlgorithmException e) {
+            throw new IllegalStateException(e);
+        }
     }
 }

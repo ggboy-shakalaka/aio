@@ -1,0 +1,426 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SSO 联调测试页</title>
+<style>
+  :root {
+    color-scheme: light;
+    --bg: #f6f7f9;
+    --card: #ffffff;
+    --line: #dfe3e8;
+    --text: #1f2328;
+    --muted: #6b7280;
+    --accent: #2563eb;
+    --ok: #15803d;
+    --err: #b91c1c;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    padding: 24px 16px 64px;
+    background: var(--bg);
+    color: var(--text);
+    font: 14px/1.6 "Segoe UI", "Microsoft YaHei", system-ui, sans-serif;
+  }
+  main { max-width: 1040px; margin: 0 auto; }
+  h1 { font-size: 20px; margin: 0 0 4px; }
+  h2 { font-size: 15px; margin: 0 0 12px; }
+  p { margin: 0 0 8px; }
+  code, pre { font-family: Consolas, "Cascadia Mono", monospace; }
+  code { background: #eef1f5; padding: 1px 5px; border-radius: 4px; }
+  .sub { color: var(--muted); margin-bottom: 20px; }
+  .card {
+    background: var(--card);
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    padding: 16px;
+    margin-bottom: 16px;
+  }
+  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; }
+  label { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--muted); }
+  input {
+    width: 100%;
+    padding: 7px 9px;
+    border: 1px solid var(--line);
+    border-radius: 6px;
+    background: #fff;
+    color: var(--text);
+    font: inherit;
+  }
+  input:focus { outline: 2px solid #bfdbfe; border-color: var(--accent); }
+  .actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+  button {
+    padding: 7px 14px;
+    border: 1px solid var(--line);
+    border-radius: 6px;
+    background: #fff;
+    color: var(--text);
+    font: inherit;
+    cursor: pointer;
+  }
+  button:hover { border-color: var(--accent); color: var(--accent); }
+  button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+  button.primary:hover { background: #1d4ed8; color: #fff; }
+  button:disabled { opacity: .45; cursor: not-allowed; }
+  .banner {
+    display: none;
+    align-items: center;
+    gap: 10px;
+    padding: 10px 12px;
+    margin-bottom: 16px;
+    border: 1px solid #fde68a;
+    background: #fffbeb;
+    border-radius: 8px;
+  }
+  .banner a { color: var(--accent); }
+  #profile { margin-top: 12px; }
+  #profile.empty { color: var(--muted); }
+  .kv { display: flex; gap: 8px; padding: 3px 0; }
+  .kv b { min-width: 72px; font-weight: 600; }
+  .kv span { word-break: break-all; }
+  #log { max-height: 420px; overflow: auto; margin-top: 12px; }
+  .entry { border-top: 1px dashed var(--line); padding: 8px 0; }
+  .entry:first-child { border-top: 0; }
+  .entry .meta { color: var(--muted); font-size: 12px; }
+  .entry .meta b { color: var(--text); }
+  .entry pre { margin: 4px 0 0; padding: 8px; background: #f6f8fa; border-radius: 6px; overflow: auto; max-height: 220px; }
+  .state-ok { color: var(--ok); }
+  .state-err { color: var(--err); }
+  details { margin-top: 8px; color: var(--muted); }
+  details pre { margin-top: 8px; padding: 12px; background: #fff; border: 1px solid var(--line); border-radius: 8px; overflow: auto; }
+  details summary { cursor: pointer; }
+</style>
+</head>
+<body>
+<main>
+  <h1>SSO 联调测试页</h1>
+  <p class="sub">
+    当前页面 <code id="pageOrigin"></code>；
+    登录、换票、校验、退出都请求当前 origin，只有 <code>/sso/auth</code> 使用下面的 SSO 服务地址。
+  </p>
+
+  <div class="banner" id="returnBanner">
+    <span>已从授权入口跳转回来，登录后可继续原授权：</span>
+    <a id="returnLink" href="#">继续授权</a>
+  </div>
+
+  <section class="card">
+    <h2>参数</h2>
+    <div class="grid">
+      <label>SSO 服务地址<input id="ssoBase" placeholder="http://127.0.0.1:8888"></label>
+      <label>appKey<input id="appKey" placeholder="demo-app"></label>
+      <label>appSecret<input id="appSecret" placeholder="demo-secret"></label>
+      <label>username<input id="username" placeholder="demo"></label>
+      <label>password<input id="password" type="password" placeholder="demo123"></label>
+      <label>sid<input id="sid" placeholder="浏览器会话标识"></label>
+      <label>redirectUri<input id="redirectUri" placeholder="http://127.0.0.1:8889/sso-test.html"></label>
+    </div>
+    <div class="actions">
+      <button class="primary" id="btnLogin">登录 SSO</button>
+      <button id="btnInfo">查询当前用户</button>
+      <button id="btnAuth">发起授权（302）</button>
+      <button id="btnReset">恢复默认参数</button>
+    </div>
+  </section>
+
+  <section class="card">
+    <h2>票据换票与项目凭证</h2>
+    <div class="grid">
+      <label>ticket（回调自动填入）<input id="ticket" placeholder="授权回调中的 ticket"></label>
+    </div>
+    <div class="actions">
+      <button class="primary" id="btnTicket">换票</button>
+      <button id="btnCheck" disabled>校验 token</button>
+      <button id="btnLogout" disabled>退出项目</button>
+    </div>
+    <div id="profile" class="empty">尚未换票。</div>
+  </section>
+
+  <section class="card">
+    <h2>请求日志</h2>
+    <div class="actions">
+      <button id="btnClear">清空</button>
+    </div>
+    <div id="log"></div>
+  </section>
+
+  <section class="card">
+    <h2>联调说明</h2>
+    <p>
+      1. 项目 <code>redirect_uris</code> 必须包含本页地址，多端口时每个端口都登记，例如
+      <code>http://127.0.0.1:8888/sso-test.html</code> 和 <code>http://127.0.0.1:8889/sso-test.html</code>。
+      Cookie 不区分端口，所以 8888 登录后 8889 也能直接授权。
+    </p>
+    <p>
+      2. 未配置登录页时 <code>/sso/auth</code> 对未登录请求返回 401。建议启动时加上
+      <code>--aio.sso.login-url=/sso-test.html</code>，未登录会自动回到本页并带上 <code>returnUrl</code>。
+    </p>
+    <p>3. 票据 60 秒内有效且只能换一次；刷新回调页会提示票据无效，重新授权即可。</p>
+    <details>
+      <summary>启动命令与演示数据 SQL</summary>
+      <pre># 单进程监听 8888，追加 8889
+java -jar aio-boot/target/aio-boot-0.0.1-SNAPSHOT.jar ^
+  --server.port=8888 ^
+  --aio.server.additional-ports=8889 ^
+  --aio.sso.login-url=/sso-test.html
+
+-- 演示数据
+INSERT INTO sso_user (username, password, nickname)
+VALUES ('demo', 'demo123', '演示用户');
+
+INSERT INTO sso_project (name, app_key, app_secret, redirect_uris, enabled, default_allow_login)
+VALUES ('演示项目', 'demo-app', 'demo-secret',
+        JSON_ARRAY('http://127.0.0.1:8888/sso-test.html',
+                   'http://127.0.0.1:8889/sso-test.html'), 1, 1);</pre>
+    </details>
+  </section>
+</main>
+
+<script>
+(function () {
+  'use strict';
+
+  const FIELDS = ['ssoBase', 'appKey', 'appSecret', 'username', 'password', 'sid', 'redirectUri'];
+  const STORAGE_KEY = 'aio-sso-test-settings';
+  const $ = (id) => document.getElementById(id);
+  const logEl = $('log');
+
+  let grant = null; // {openId, nickname, token}
+  let pendingReturnUrl = null;
+
+  function defaults() {
+    return {
+      ssoBase: location.origin,
+      appKey: 'demo-app',
+      appSecret: 'demo-secret',
+      username: 'demo',
+      password: 'demo123',
+      sid: 'web-' + Math.random().toString(36).slice(2, 10),
+      redirectUri: location.origin + location.pathname
+    };
+  }
+
+  function loadSettings() {
+    const saved = readStore();
+    const base = defaults();
+    FIELDS.forEach((name) => { $(name).value = saved[name] || base[name]; });
+  }
+
+  function readStore() {
+    try { return JSON.parse(localStorage.getItem(STORAGE_KEY) || '{}'); } catch (e) { return {}; }
+  }
+
+  function settings() {
+    const value = {};
+    FIELDS.forEach((name) => { value[name] = $(name).value.trim(); });
+    return value;
+  }
+
+  function saveSettings() {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(settings()));
+  }
+
+  function text(value) {
+    if (value === undefined) return '';
+    return typeof value === 'string' ? value : JSON.stringify(value, null, 2);
+  }
+
+  function log(title, data, ok) {
+    const entry = document.createElement('div');
+    entry.className = 'entry';
+    const meta = document.createElement('div');
+    meta.className = 'meta';
+    const time = document.createElement('span');
+    time.textContent = new Date().toLocaleTimeString() + '  ';
+    const name = document.createElement('b');
+    name.textContent = title;
+    name.className = ok === true ? 'state-ok' : ok === false ? 'state-err' : '';
+    meta.append(time, name);
+    entry.append(meta);
+    if (data !== undefined && data !== null && data !== '') {
+      const pre = document.createElement('pre');
+      pre.textContent = text(data);
+      entry.append(pre);
+    }
+    logEl.prepend(entry);
+    while (logEl.children.length > 40) logEl.lastElementChild.remove();
+  }
+
+  async function api(method, path, body) {
+    const init = { method, credentials: 'same-origin', headers: {} };
+    if (body !== undefined) {
+      init.headers['Content-Type'] = 'application/json';
+      init.body = JSON.stringify(body);
+    }
+    let response;
+    try {
+      response = await fetch(path, init);
+    } catch (e) {
+      log(method + ' ' + path + ' → 网络错误', String(e), false);
+      return { status: 0, ok: false, data: null };
+    }
+    const raw = await response.text();
+    let data = raw;
+    try { data = raw ? JSON.parse(raw) : null; } catch (e) { /* 保留文本 */ }
+    log(method + ' ' + path + ' → ' + response.status, data, response.ok);
+    return { status: response.status, ok: response.ok, data: data };
+  }
+
+  function renderProfile() {
+    const box = $('profile');
+    box.classList.remove('empty');
+    box.textContent = '';
+    if (!grant) {
+      box.classList.add('empty');
+      box.textContent = '尚未换票。';
+      return;
+    }
+    [['openId', grant.openId], ['nickname', grant.nickname], ['token', grant.token]].forEach(([key, value]) => {
+      const row = document.createElement('div');
+      row.className = 'kv';
+      const name = document.createElement('b');
+      name.textContent = key;
+      const val = document.createElement('span');
+      val.textContent = value;
+      row.append(name, val);
+      box.append(row);
+    });
+    $('btnCheck').disabled = !(grant.openId && grant.token);
+    $('btnLogout').disabled = !grant.token;
+  }
+
+  async function login() {
+    const s = settings();
+    if (!s.username || !s.password) {
+      log('登录参数缺失', '请填写 username 和 password', false);
+      return;
+    }
+    const result = await api('POST', '/sso/login', { username: s.username, password: s.password });
+    if (result.data && result.data.code === 200) {
+      log('登录成功', 'Cookie AIO_SSO 已写入（HttpOnly，页面不可读）', true);
+      if (pendingReturnUrl) {
+        log('跳转回授权地址', pendingReturnUrl);
+        location.href = pendingReturnUrl;
+      }
+      return;
+    }
+    log('登录失败', result.data, false);
+  }
+
+  async function info() {
+    const result = await api('GET', '/sso/info');
+    if (result.data && result.data.code === 200) {
+      log('当前登录用户', result.data.data, true);
+    } else {
+      log('未登录或会话失效', result.data, false);
+    }
+  }
+
+  async function auth() {
+    const s = settings();
+    const probe = await api('GET', '/sso/info');
+    if (!(probe.data && probe.data.code === 200)) {
+      log('无法授权', '当前未登录，请先点击“登录 SSO”；或启动时配置 --aio.sso.login-url=/sso-test.html', false);
+      return;
+    }
+    let url;
+    try {
+      url = new URL('/sso/auth', s.ssoBase);
+    } catch (e) {
+      log('SSO 服务地址非法', s.ssoBase, false);
+      return;
+    }
+    url.searchParams.set('appKey', s.appKey);
+    url.searchParams.set('redirectUri', s.redirectUri);
+    url.searchParams.set('sid', s.sid || 'web');
+    saveSettings();
+    log('发起授权', url.toString());
+    location.href = url.toString();
+  }
+
+  async function exchangeTicket() {
+    const s = settings();
+    const ticket = $('ticket').value.trim();
+    if (!ticket) {
+      log('换票参数缺失', '请填写 ticket', false);
+      return;
+    }
+    const result = await api('POST', '/openapi/sso/ticket', {
+      appKey: s.appKey, appSecret: s.appSecret, ticket: ticket, sid: s.sid
+    });
+    if (result.data && result.data.code === 200 && result.data.data) {
+      grant = result.data.data;
+      renderProfile();
+      history.replaceState(null, '', location.pathname);
+      log('换票成功', grant, true);
+      return;
+    }
+    log('换票失败', result.data, false);
+  }
+
+  async function check() {
+    const s = settings();
+    const result = await api('POST', '/openapi/sso/check', {
+      appKey: s.appKey, appSecret: s.appSecret, openId: grant && grant.openId, token: grant && grant.token
+    });
+    log(result.data && result.data.data === true ? '校验通过' : '校验未通过', result.data,
+        !!(result.data && result.data.data === true));
+  }
+
+  async function logout() {
+    const s = settings();
+    const result = await api('POST', '/openapi/sso/logout', {
+      appKey: s.appKey, appSecret: s.appSecret, token: grant && grant.token
+    });
+    if (result.data && result.data.code === 200) {
+      log('已退出项目', '中心会话已失效，其他项目下次 check 会返回 false', true);
+      grant = null;
+      renderProfile();
+      return;
+    }
+    log('退出失败', result.data, false);
+  }
+
+  function showBanner(returnUrl) {
+    pendingReturnUrl = returnUrl;
+    $('returnLink').href = returnUrl;
+    $('returnBanner').style.display = 'flex';
+  }
+
+  function applyQuery() {
+    const params = new URLSearchParams(location.search);
+    const returnUrl = params.get('returnUrl');
+    if (returnUrl) showBanner(returnUrl);
+    const ticket = params.get('ticket');
+    if (ticket) {
+      const sid = params.get('sid');
+      if (sid) { $('sid').value = sid; saveSettings(); }
+      $('ticket').value = ticket;
+      exchangeTicket();
+    }
+  }
+
+  $('pageOrigin').textContent = location.origin + location.pathname;
+  loadSettings();
+  renderProfile();
+  applyQuery();
+
+  FIELDS.forEach((name) => $(name).addEventListener('change', saveSettings));
+  $('btnLogin').addEventListener('click', login);
+  $('btnInfo').addEventListener('click', info);
+  $('btnAuth').addEventListener('click', auth);
+  $('btnTicket').addEventListener('click', exchangeTicket);
+  $('btnCheck').addEventListener('click', check);
+  $('btnLogout').addEventListener('click', logout);
+  $('btnClear').addEventListener('click', () => { logEl.textContent = ''; });
+  $('btnReset').addEventListener('click', () => {
+    localStorage.removeItem(STORAGE_KEY);
+    loadSettings();
+    log('参数已恢复默认', settings());
+  });
+})();
+</script>
+</body>
+</html>

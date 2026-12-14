@@ -1,0 +1,215 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>业务系统 · SSO 登录</title>
+<link rel="stylesheet" href="./sso-client.css">
+</head>
+<body>
+<main>
+  <h1>业务系统</h1>
+  <p class="sub">当前地址 <code id="here"></code></p>
+
+  <section class="card">
+    <h2>登录状态</h2>
+
+    <div class="view active" id="viewLoading">
+      <p><span class="spinner"></span>正在检测业务登录状态…</p>
+    </div>
+
+    <div class="view" id="viewUser">
+      <div class="notice ok">已登录。业务会话由服务端 Cookie 维护，页面只渲染展示字段。</div>
+      <div id="profile"></div>
+      <div class="actions">
+        <button class="primary" id="btnLogout">退出登录</button>
+        <button id="btnRefresh">重新检测</button>
+      </div>
+    </div>
+
+    <div class="view" id="viewLoggedOut">
+      <div class="notice">已退出登录。业务会话已清理，SSO 中心会话也已注销。</div>
+      <div class="actions">
+        <button class="primary" id="btnLoginAgain">重新登录</button>
+      </div>
+    </div>
+
+    <div class="view" id="viewRedirect">
+      <p><span class="spinner"></span>未登录，正在跳转 SSO 授权…</p>
+      <p class="muted">若浏览器没有自动跳转，<button class="link" id="btnManual">点此继续</button>。</p>
+    </div>
+
+    <div class="view" id="viewRetry">
+      <div class="notice">
+        上次登录没有建立业务会话，已停止自动跳转以免循环。可能原因：SSO 未登录、票据过期，
+        或业务服务端换票后没有调用本地登录。
+      </div>
+      <div class="actions">
+        <button class="primary" id="btnRetry">重新登录</button>
+      </div>
+    </div>
+
+    <div class="view" id="viewError">
+      <div class="notice error" id="errorText"></div>
+      <pre id="errorDetail" hidden></pre>
+      <div class="actions">
+        <button class="primary" id="btnRelogin">重新登录</button>
+        <button id="btnRetryProbe">重试检测</button>
+      </div>
+    </div>
+  </section>
+
+  <section class="card">
+    <h2>接入说明</h2>
+    <p class="muted">
+      本页对应序列图里的“业务前端”：发起业务请求得到 401 后，顶层导航到业务服务端授权入口，
+      由服务端生成事务 Cookie 并 302 到 SSO；SSO 回跳带 ticket 与 sid，由回调页交给服务端换票。
+    </p>
+    <ol class="muted" style="margin:8px 0 0;padding-left:20px">
+      <li>业务接口返回 401（本 Demo 的匿名用户 id 为空），前端不做任何票据计算。</li>
+      <li><code>/sso/bs/auth?redirect=&lt;回调地址&gt;</code>：服务端写 <code>sso_tx_{sid}</code> 后 302 到 SSO。</li>
+      <li><code>/sso-callback.html?ticket=&amp;sid=</code>：回调页把两者交给 <code>/sso/bs/ticket</code>。</li>
+      <li>服务端换票成功并落地本地会话后，回调页回到业务页面。</li>
+      <li>退出时先清业务会话，再跳 <code>/sso/logout</code> 注销中心会话。</li>
+    </ol>
+    <details>
+      <summary>本地联调要登记的回调地址</summary>
+      <pre>INSERT INTO sso_project (name, app_key, app_secret, redirect_uris, enabled, default_allow_login)
+VALUES ('演示项目', 'demo-app', 'demo-secret',
+        JSON_ARRAY('http://127.0.0.1:8888/sso-callback.html'), 1, 1);
+
+# 未登录时需要 SSO 登录页，否则 /sso/auth 返回业务码 401
+java -jar aio-boot/target/aio-boot-0.0.1-SNAPSHOT.jar ^
+  --server.port=8888 ^
+  --aio.sso.login-url=/sso-login.html</pre>
+    </details>
+  </section>
+</main>
+
+<script type="module">
+  import {
+    ENDPOINTS, SsoFlowError, attemptedRecently, beginLogin, clearAttempt, logout, sessionUser
+  } from './sso-client.js';
+
+  const views = {
+    loading: document.getElementById('viewLoading'),
+    user: document.getElementById('viewUser'),
+    loggedOut: document.getElementById('viewLoggedOut'),
+    redirect: document.getElementById('viewRedirect'),
+    retry: document.getElementById('viewRetry'),
+    error: document.getElementById('viewError')
+  };
+
+  const here = () => location.pathname + location.search + location.hash;
+  const justLoggedOut = new URLSearchParams(location.search).get('logout') === '1';
+
+  let loggedIn = false;
+
+  if (justLoggedOut) history.replaceState(null, '', location.pathname);
+
+  function setView(name) {
+    Object.entries(views).forEach(([key, element]) => {
+      element.classList.toggle('active', key === name);
+    });
+  }
+
+  function row(name, value) {
+    const line = document.createElement('div');
+    line.className = 'kv';
+    const key = document.createElement('b');
+    key.textContent = name;
+    const val = document.createElement('span');
+    val.textContent = value == null || value === '' ? '—' : String(value);
+    line.append(key, val);
+    return line;
+  }
+
+  function renderProfile(user) {
+    const box = document.getElementById('profile');
+    box.textContent = '';
+    box.append(
+      row('用户 ID', user.id),
+      row('用户名', user.username),
+      row('权限等级', user.level),
+      row('会话', 'HttpOnly Cookie，页面不可读')
+    );
+  }
+
+  function showError(error) {
+    document.getElementById('errorText').textContent = error.message || String(error);
+    const pre = document.getElementById('errorDetail');
+    if (error instanceof SsoFlowError && error.detail) {
+      pre.hidden = false;
+      pre.textContent = error.detail.stack || String(error.detail);
+    } else {
+      pre.hidden = true;
+      pre.textContent = '';
+    }
+    setView('error');
+  }
+
+  function goLogin() {
+    setView('redirect');
+    beginLogin(here());
+  }
+
+  async function boot() {
+    setView('loading');
+    try {
+      const user = await sessionUser();
+      if (user) {
+        loggedIn = true;
+        renderProfile(user);
+        setView('user');
+        return;
+      }
+      loggedIn = false;
+      if (justLoggedOut) {
+        setView('loggedOut');
+        return;
+      }
+      if (attemptedRecently()) {
+        setView('retry');
+        return;
+      }
+      goLogin();
+    } catch (error) {
+      showError(error);
+    }
+  }
+
+  document.getElementById('here').textContent = location.origin + here();
+
+  document.getElementById('btnRefresh').addEventListener('click', boot);
+  document.getElementById('btnRetryProbe').addEventListener('click', boot);
+  document.getElementById('btnRetry').addEventListener('click', () => {
+    clearAttempt();
+    goLogin();
+  });
+  document.getElementById('btnManual').addEventListener('click', goLogin);
+  document.getElementById('btnLoginAgain').addEventListener('click', goLogin);
+  document.getElementById('btnRelogin').addEventListener('click', () => {
+    clearAttempt();
+    goLogin();
+  });
+  document.getElementById('btnLogout').addEventListener('click', async (event) => {
+    const button = event.currentTarget;
+    button.disabled = true;
+    try {
+      await logout();
+      loggedIn = false;
+    } catch (error) {
+      showError(error);
+      button.disabled = false;
+    }
+  });
+
+  // 页面从 bfcache 恢复时状态可能已过期
+  window.addEventListener('pageshow', (event) => {
+    if (event.persisted && loggedIn) boot();
+  });
+
+  boot();
+</script>
+</body>
+</html>

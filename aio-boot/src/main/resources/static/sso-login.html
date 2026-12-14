@@ -1,0 +1,203 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>登录 · aio SSO</title>
+<link rel="stylesheet" href="./sso-client.css">
+<style>
+  body {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    min-height: 100vh;
+    padding: 24px;
+  }
+  .login { width: 100%; max-width: 360px; }
+  .login .card { padding: 26px 24px; }
+  .login h1 { font-size: 18px; margin: 0 0 2px; }
+  .login .sub { margin-bottom: 18px; }
+  .login label { display: block; margin-bottom: 14px; }
+  .login .caption { display: block; margin-bottom: 5px; font-size: 12px; color: var(--muted); }
+  .login input {
+    width: 100%;
+    padding: 8px 10px;
+    border: 1px solid var(--line);
+    border-radius: 6px;
+    background: #fff;
+    color: var(--text);
+    font: inherit;
+  }
+  .login input:focus { outline: 2px solid #bfdbfe; border-color: var(--accent); }
+  .login button { width: 100%; padding: 9px; margin-top: 2px; }
+  .login .notice { margin-bottom: 14px; }
+  .context {
+    margin-top: 18px;
+    padding-top: 12px;
+    border-top: 1px dashed var(--line);
+    font-size: 12px;
+    color: var(--muted);
+    word-break: break-all;
+  }
+</style>
+</head>
+<body>
+<main class="login">
+  <section class="card">
+    <h1>aio SSO</h1>
+    <p class="sub" id="subtitle">登录后继续访问业务系统</p>
+
+    <div class="notice ok" id="logoutBox" hidden>已退出登录，请重新登录。</div>
+
+    <div class="notice error" id="errorBox" hidden></div>
+
+    <form id="form" novalidate>
+      <label>
+        <span class="caption">用户名</span>
+        <input id="username" name="username" autocomplete="username" autofocus>
+      </label>
+      <label>
+        <span class="caption">密码</span>
+        <input id="password" name="password" type="password" autocomplete="current-password">
+      </label>
+      <button class="primary" id="submit" type="submit">登录</button>
+    </form>
+
+    <div class="notice ok" id="doneBox" hidden>
+      登录成功，但没有收到授权参数。
+      <a href="/sso-test.html">打开联调测试页</a>
+    </div>
+
+    <div class="context" id="context" hidden></div>
+  </section>
+</main>
+
+<script>
+  'use strict';
+
+  const params = new URLSearchParams(location.search);
+  const form = document.getElementById('form');
+  const usernameInput = document.getElementById('username');
+  const passwordInput = document.getElementById('password');
+  const submitButton = document.getElementById('submit');
+  const errorBox = document.getElementById('errorBox');
+  const doneBox = document.getElementById('doneBox');
+  const subtitle = document.getElementById('subtitle');
+  const contextBox = document.getElementById('context');
+
+  /** 只接受同源地址，避免登录页被当成开放重定向的中转。 */
+  function localPath(target) {
+    if (!target) return null;
+    try {
+      const url = new URL(target, location.origin);
+      return url.origin === location.origin ? url.pathname + url.search + url.hash : null;
+    } catch {
+      return null;
+    }
+  }
+
+  /**
+   * 登录成功后的去向：
+   * 1. returnUrl —— 同源授权地址，直接回去；
+   * 2. appKey / sid / redirectUri —— 重新进入 /sso/auth，由 SSO 校验项目并签发 ticket。
+   */
+  function authTarget() {
+    const returnUrl = localPath(params.get('returnUrl'));
+    if (returnUrl) return returnUrl;
+
+    const appKey = params.get('appKey');
+    const sid = params.get('sid');
+    const redirectUri = params.get('redirectUri');
+    if (!appKey || !sid || !redirectUri) return null;
+    return '/sso/auth?' + new URLSearchParams({ appKey, sid, redirectUri });
+  }
+
+  function showError(message) {
+    errorBox.textContent = message;
+    errorBox.hidden = false;
+  }
+
+  function setBusy(busy) {
+    submitButton.disabled = busy;
+    submitButton.textContent = busy ? '登录中…' : '登录';
+  }
+
+  function renderContext() {
+    const appKey = params.get('appKey');
+    const redirectUri = params.get('redirectUri');
+    if (!appKey && !redirectUri) return;
+
+    const lines = [];
+    if (appKey) lines.push('应用：' + appKey);
+    if (redirectUri) {
+      let host = redirectUri;
+      try { host = new URL(redirectUri).host; } catch { /* 保留原值 */ }
+      lines.push('登录后返回：' + host);
+    }
+    contextBox.textContent = lines.join('　·　');
+    contextBox.hidden = false;
+  }
+
+  async function submit(event) {
+    event.preventDefault();
+    errorBox.hidden = true;
+
+    const username = usernameInput.value.trim();
+    const password = passwordInput.value;
+    if (!username || !password) {
+      showError('请输入用户名和密码');
+      (username ? passwordInput : usernameInput).focus();
+      return;
+    }
+
+    setBusy(true);
+    try {
+      const response = await fetch('/sso/login', {
+        method: 'POST',
+        credentials: 'same-origin',
+        cache: 'no-store',
+        headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+        body: JSON.stringify({ username, password })
+      });
+
+      const raw = await response.text();
+      let body = null;
+      try { body = raw ? JSON.parse(raw) : null; } catch { body = null; }
+
+      if (response.status === 401 || (body && body.code === 401)) {
+        showError((body && body.msg) || '用户名或密码错误');
+        passwordInput.select();
+        return;
+      }
+      if (!response.ok || !body || body.code !== 200) {
+        showError((body && body.msg) || ('登录失败：HTTP ' + response.status));
+        return;
+      }
+
+      passwordInput.value = '';
+      const target = authTarget();
+      if (target) {
+        subtitle.textContent = '登录成功，正在返回授权页面…';
+        location.replace(target);
+        return;
+      }
+
+      form.hidden = true;
+      subtitle.textContent = '已登录：' + username;
+      doneBox.hidden = false;
+    } catch (error) {
+      showError('网络异常，请稍后重试');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  form.addEventListener('submit', submit);
+  renderContext();
+
+  if (params.get('logout') === '1') {
+    document.getElementById('logoutBox').hidden = false;
+  }
+</script>
+</body>
+</html>

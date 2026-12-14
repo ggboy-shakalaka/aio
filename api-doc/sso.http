@@ -16,7 +16,7 @@ Content-Type: application/json
 ### 当前登录用户
 GET {{baseUrl}}/sso/info
 
-### 查看授权重定向。浏览器仅传 appKey，从响应 Location 取出 ticket
+### 查看授权重定向。浏览器仅传 appKey，redirectUri 须与项目 redirect_uris 一致，从响应 Location 取出 ticket
 # @no-redirect
 GET {{baseUrl}}/sso/auth?appKey={{appKey}}&redirectUri={{redirectUri}}&sid={{sid}}
 
