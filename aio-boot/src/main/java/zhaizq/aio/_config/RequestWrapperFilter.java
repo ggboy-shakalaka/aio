@@ -28,6 +28,16 @@ public class RequestWrapperFilter extends FilterRegistrationBean<Filter> impleme
     public void doFilter(ServletRequest servletRequest, ServletResponse servletResponse, FilterChain filterChain) throws IOException, ServletException {
         MDC.put("trace", StringUtil.random(6));
 
+        // SSO 请求和响应可能包含登录密码、票据和会话凭证。
+        String path = ((HttpServletRequest) servletRequest).getServletPath();
+        if (path.startsWith("/sso/") || path.startsWith("/openapi/sso/")) {
+            HttpServletResponse response = (HttpServletResponse) servletResponse;
+            response.setHeader("Cache-Control", "no-store");
+            response.setHeader("Referrer-Policy", "no-referrer");
+            filterChain.doFilter(servletRequest, servletResponse);
+            return;
+        }
+
         if (servletRequest.getContentType() == null || !servletRequest.getContentType().contains(MediaType.APPLICATION_JSON_VALUE)) {
             long time = System.currentTimeMillis();
             log.info("[Request] uri: {}", this.buildRequestUri((HttpServletRequest) servletRequest));

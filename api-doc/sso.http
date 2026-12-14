@@ -1,0 +1,53 @@
+@baseUrl = http://127.0.0.1:8888
+@appKey = demo-app
+@appSecret = demo-secret
+@redirectUri = http://127.0.0.1:8080/callback
+@sid = demo
+
+### 本地 Demo 登录。先按 aio-sso/README.md 创建演示账号，后续请求复用 AIO_SSO Cookie
+POST {{baseUrl}}/sso/login
+Content-Type: application/json
+
+{
+    "username": "demo",
+    "password": "demo123"
+}
+
+### 当前登录用户
+GET {{baseUrl}}/sso/info
+
+### 查看授权重定向。浏览器仅传 appKey，从响应 Location 取出 ticket
+# @no-redirect
+GET {{baseUrl}}/sso/auth?appKey={{appKey}}&redirectUri={{redirectUri}}&sid={{sid}}
+
+### 60 秒内换票。将 ticket 替换为上一步返回的值
+POST {{baseUrl}}/openapi/sso/ticket
+Content-Type: application/json
+
+{
+    "appKey": "{{appKey}}",
+    "appSecret": "{{appSecret}}",
+    "ticket": "{{ticket}}",
+    "sid": "{{sid}}"
+}
+
+### 使用换票返回的 data.openId 和 data.token 校验会话
+POST {{baseUrl}}/openapi/sso/check
+Content-Type: application/json
+
+{
+    "appKey": "{{appKey}}",
+    "appSecret": "{{appSecret}}",
+    "openId": {{openId}},
+    "token": "{{token}}"
+}
+
+### 退出后再次校验会返回 false
+POST {{baseUrl}}/openapi/sso/logout
+Content-Type: application/json
+
+{
+    "appKey": "{{appKey}}",
+    "appSecret": "{{appSecret}}",
+    "token": "{{token}}"
+}
