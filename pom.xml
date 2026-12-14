@@ -12,6 +12,7 @@
     <modules>
         <module>aio-boot</module>
         <module>aio-common</module>
+        <module>aio-sso</module>
     </modules>
 
     <properties>

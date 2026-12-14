@@ -1,3 +1,53 @@
+CREATE TABLE IF NOT EXISTS `system_user` (
+    id INT NOT NULL AUTO_INCREMENT PRIMARY KEY,
+    username VARCHAR(128) NOT NULL,
+    password CHAR(64) NOT NULL,
+    salt VARCHAR(128),
+    level INT NOT NULL DEFAULT 0,
+    create_time DATETIME,
+    UNIQUE KEY uk_system_user_username (username)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS system_file (
+    id INT NOT NULL AUTO_INCREMENT PRIMARY KEY,
+    file_uuid CHAR(32) NOT NULL,
+    file_name VARCHAR(255) NOT NULL,
+    file_path VARCHAR(512) NOT NULL,
+    file_size BIGINT NOT NULL,
+    file_md5 CHAR(32) NOT NULL,
+    create_uid INT,
+    create_time DATETIME,
+    UNIQUE KEY uk_system_file_uuid (file_uuid),
+    KEY idx_system_file_md5_size (file_md5, file_size)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS blog_info (
+    id INT NOT NULL AUTO_INCREMENT PRIMARY KEY,
+    gid INT,
+    pid INT,
+    `order` INT NOT NULL DEFAULT 2147483647,
+    title VARCHAR(255) NOT NULL,
+    markdown LONGTEXT,
+    html LONGTEXT,
+    level INT NOT NULL DEFAULT 0,
+    del BOOLEAN NOT NULL DEFAULT 0,
+    create_time BIGINT COMMENT 'FastjsonTypeHandler 序列化的毫秒时间戳',
+    update_uid INT,
+    update_time DATETIME,
+    KEY idx_blog_info_subject (pid, del, level),
+    KEY idx_blog_info_tree (gid, del, pid, `order`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS blog_history (
+    id INT NOT NULL AUTO_INCREMENT PRIMARY KEY,
+    bid INT NOT NULL,
+    title VARCHAR(255) NOT NULL,
+    markdown LONGTEXT,
+    create_uid INT,
+    create_time DATETIME,
+    KEY idx_blog_history_bid (bid)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
 CREATE TABLE IF NOT EXISTS aio_message (
     id BIGINT NOT NULL PRIMARY KEY,
     type VARCHAR(32),
