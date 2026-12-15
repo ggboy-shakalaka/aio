@@ -11,5 +11,6 @@ import lombok.Setter;
 @AllArgsConstructor
 public class SsoUser {
     private Long openId;
+    private String username;
     private String nickname;
 }

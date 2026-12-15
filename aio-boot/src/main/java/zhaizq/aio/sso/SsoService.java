@@ -11,6 +11,7 @@ import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.web.util.WebUtils;
 import zhaizq.aio.common.BusinessException;
+import zhaizq.aio.new_common.utils.SystemAssert;
 import zhaizq.aio.sso.entity.SsoProjectEntity;
 import zhaizq.aio.sso.entity.SsoUserEntity;
 import zhaizq.aio.sso.entity.SsoUserProjectLinkEntity;
@@ -57,14 +58,36 @@ public class SsoService {
         setSessionUser(user);
     }
 
-    /** 校验项目和回调地址。未登录时返回 null，由控制器引导用户登录。 */
-    public String auth(String appKey, String sid, String redirect) {
+    public void logout() {
+        String sessionToken = getSessionToken();
         SsoSessionUser sessionUser = getSessionUser();
         if (sessionUser == null)
-            return null;
+            return;
 
+        redisTemplate.delete(List.of(
+                SESSION_KEY.formatted(sessionToken),
+                USER_SESSION_KEY.formatted(sessionUser.userid())));
+        removeSessionToken();
+    }
 
+    public SsoProjectEntity verifyAndGetProject(String appKey) {
+        SsoProjectEntity project = getProject(appKey);
+        SystemAssert.isNotNull(project, "项目不存在");
+        SystemAssert.isTrue(project.getEnabled(), "项目未启用");
+        return project;
+    }
 
+    public SsoProjectEntity verifyAndGetProject(String appKey, String appSecret) {
+        SsoProjectEntity project = verifyAndGetProject(appKey);
+
+        boolean projectAuth = Objects.equals(project.getAppSecret(), appSecret);
+        SystemAssert.isTrue(projectAuth, "项目凭证无效");
+
+        return project;
+    }
+
+    /** 校验项目和回调地址。未登录时返回 null，由控制器引导用户登录。 */
+    public SsoProjectEntity verifyProjectRedirect(String appKey, String redirect) {
         SsoProjectEntity project = getProject(appKey);
         requireEnabled(project);
         List<String> allowed = project.getRedirectUris();
@@ -72,46 +95,30 @@ public class SsoService {
             throw new BusinessException(403, "回调地址未授权");
         }
 
+        return project;
+    }
 
-
-        String userid = Long.toString(sessionUser.userid());
+    public String createTicket(long projectId, String sid, long userid) {
         String ticket = UUID.randomUUID().toString();
-        redisTemplate.opsForValue().set(TICKET_KEY.formatted(project.getId(), sid, ticket), userid, TICKET_TTL);
+        String redisKey = TICKET_KEY.formatted(projectId, sid, ticket);
+        redisTemplate.opsForValue().set(redisKey, Long.toString(userid), TICKET_TTL);
         return ticket;
     }
 
-    public SsoUser checkTicket(String appKey, String appSecret, String ticket, String sid) {
-        SsoProjectEntity project = getProject(appKey);
-        if (!Objects.equals(project.getAppSecret(), appSecret)) {
-            throw new BusinessException(401, "项目凭证无效");
-        }
-        requireEnabled(project);
-        String key = TICKET_KEY.formatted(project.getId(), sid, ticket);
-        String userId = redisTemplate.opsForValue().getAndDelete(key);
+    public SsoUser checkTicket(long projectId, String sid, String ticket) {
+        String redisKey = TICKET_KEY.formatted(projectId, sid, ticket);
+        String userId = redisTemplate.opsForValue().getAndDelete(redisKey);
         if (userId == null)
-            throw new BusinessException(401, "票据或会话无效，请重新登录");
+            throw new BusinessException("票据或会话无效，请重新登录");
 
         SsoUserEntity user = ssoUserMapper.selectById(Long.parseLong(userId));
 
-        SsoUserProjectLinkEntity link = getOrCreateLink(user.getId(), project.getId());
-        return new SsoUser(link.getId(), user.getNickname());
-    }
-
-    public void logout() {
-        SsoSessionUser sessionUser = getSessionUser();
-        if (sessionUser == null)
-            return;
-
-        redisTemplate.delete(List.of(
-                SESSION_KEY.formatted(sessionUser.token()),
-                USER_SESSION_KEY.formatted(sessionUser.userid())));
-        removeSessionToken();
+        SsoUserProjectLinkEntity link = getOrCreateLink(user.getId(), projectId);
+        return new SsoUser(link.getId(), user.getUsername(), user.getNickname());
     }
 
     private SsoProjectEntity getProject(String appKey) {
-        SsoProjectEntity project = ssoProjectMapper.lambdaQuery().eq(SsoProjectEntity::getAppKey, appKey).one();
-        if (project == null) throw new BusinessException(404, "项目不存在");
-        return project;
+        return ssoProjectMapper.lambdaQuery().eq(SsoProjectEntity::getAppKey, appKey).one();
     }
 
     private static void requireEnabled(SsoProjectEntity project) {
@@ -140,10 +147,16 @@ public class SsoService {
     public SsoSessionUser getSessionUser() {
         try {
             String token = getSessionToken();
-            String userId = redisTemplate.opsForValue().get(SESSION_KEY.formatted(token));
-            String ssoSessionUserStr = redisTemplate.opsForValue().get(USER_SESSION_KEY.formatted(userId));
+            if (token == null)
+                return null;
+
+            String ssoSessionUserStr = redisTemplate.opsForValue().get(SESSION_KEY.formatted(token));
             SsoSessionUser ssoSessionUser = JSON.parseObject(ssoSessionUserStr, SsoSessionUser.class);
-            if (ssoSessionUser != null && Objects.equals(token, ssoSessionUser.token())) {
+            if (ssoSessionUser == null)
+                return null;
+
+            String sessionToken = redisTemplate.opsForValue().get(USER_SESSION_KEY.formatted(ssoSessionUser.userid()));
+            if (Objects.equals(token, sessionToken)) {
                 return ssoSessionUser;
             }
         } catch (Exception ignore) {
@@ -156,15 +169,14 @@ public class SsoService {
         // TODO 将UserId加密进token
         String token = UUID.randomUUID().toString();
 
-        SsoSessionUser ssoSessionUser = new SsoSessionUser(ssoUser.getId(), ssoUser.getUsername(), ssoUser.getNickname(), token);
+        SsoSessionUser ssoSessionUser = new SsoSessionUser(ssoUser.getId(), ssoUser.getUsername(), ssoUser.getNickname());
         String ssoSessionUserStr = JSON.toJSONString(ssoSessionUser);
 
         String userid = ssoUser.getId().toString();
-        redisTemplate.opsForValue().set(SESSION_KEY.formatted(token), userid, SESSION_TTL);
-        String preSsoSessionUserStr = redisTemplate.opsForValue().setGet(USER_SESSION_KEY.formatted(userid), ssoSessionUserStr, SESSION_TTL);
-        if (preSsoSessionUserStr != null) {
-            SsoSessionUser preSsoSessionUser = JSON.parseObject(preSsoSessionUserStr, SsoSessionUser.class);
-            redisTemplate.delete(SESSION_KEY.formatted(preSsoSessionUser.token()));
+        redisTemplate.opsForValue().set(SESSION_KEY.formatted(token), ssoSessionUserStr, SESSION_TTL);
+        String oldToken = redisTemplate.opsForValue().setGet(USER_SESSION_KEY.formatted(userid), token, SESSION_TTL);
+        if (oldToken != null) {
+            redisTemplate.delete(SESSION_KEY.formatted(oldToken));
         }
 
         setSessionToken(token);
