@@ -98,7 +98,7 @@
   <h1>SSO 联调测试页</h1>
   <p class="sub">
     当前页面 <code id="pageOrigin"></code>；
-    登录、换票、校验、退出都请求当前 origin，只有 <code>/sso/auth</code> 使用下面的 SSO 服务地址。
+    登录、换票和退出请求当前站点，只有 <code>/sso/auth</code> 使用下面的 SSO 服务地址。
   </p>
 
   <div class="banner" id="returnBanner">
@@ -115,25 +115,23 @@
       <label>username<input id="username" placeholder="demo"></label>
       <label>password<input id="password" type="password" placeholder="demo123"></label>
       <label>sid<input id="sid" placeholder="浏览器会话标识"></label>
-      <label>redirectUri<input id="redirectUri" placeholder="http://127.0.0.1:8889/sso-test.html"></label>
+      <label>redirectUri<input id="redirectUri" placeholder="http://localhost:8888/sso-test.html"></label>
     </div>
     <div class="actions">
       <button class="primary" id="btnLogin">登录 SSO</button>
-      <button id="btnInfo">查询当前用户</button>
+      <button id="btnLogout">退出 SSO</button>
       <button id="btnAuth">发起授权（302）</button>
       <button id="btnReset">恢复默认参数</button>
     </div>
   </section>
 
   <section class="card">
-    <h2>票据换票与项目凭证</h2>
+    <h2>换票与用户信息</h2>
     <div class="grid">
       <label>ticket（回调自动填入）<input id="ticket" placeholder="授权回调中的 ticket"></label>
     </div>
     <div class="actions">
       <button class="primary" id="btnTicket">换票</button>
-      <button id="btnCheck" disabled>校验 token</button>
-      <button id="btnLogout" disabled>退出项目</button>
     </div>
     <div id="profile" class="empty">尚未换票。</div>
   </section>
@@ -149,9 +147,8 @@
   <section class="card">
     <h2>联调说明</h2>
     <p>
-      1. 项目 <code>redirect_uris</code> 必须包含本页地址，多端口时每个端口都登记，例如
-      <code>http://127.0.0.1:8888/sso-test.html</code> 和 <code>http://127.0.0.1:8889/sso-test.html</code>。
-      Cookie 不区分端口，所以 8888 登录后 8889 也能直接授权。
+      1. 跨站登录请打开<a href="/sso-console.html">单点登录校验台</a>。
+      若单独调试本页，请在项目 <code>redirect_uris</code> 中额外登记本页地址。
     </p>
     <p>
       2. 未配置登录页时 <code>/sso/auth</code> 对未登录请求返回 401。建议启动时加上
@@ -160,20 +157,19 @@
     <p>3. 票据 60 秒内有效且只能换一次；刷新回调页会提示票据无效，重新授权即可。</p>
     <details>
       <summary>启动命令与演示数据 SQL</summary>
-      <pre># 单进程监听 8888，追加 8889
+      <pre># 单进程监听 8888
 java -jar aio-boot/target/aio-boot-0.0.1-SNAPSHOT.jar ^
   --server.port=8888 ^
-  --aio.server.additional-ports=8889 ^
   --aio.sso.login-url=/sso-test.html
 
 -- 演示数据
 INSERT INTO sso_user (username, password, nickname)
 VALUES ('demo', 'demo123', '演示用户');
 
-INSERT INTO sso_project (name, app_key, app_secret, redirect_uris, enabled, default_allow_login)
+INSERT INTO sso_project (name, app_key, app_secret, redirect_uris, enabled)
 VALUES ('演示项目', 'demo-app', 'demo-secret',
         JSON_ARRAY('http://127.0.0.1:8888/sso-test.html',
-                   'http://127.0.0.1:8889/sso-test.html'), 1, 1);</pre>
+                   'http://localhost:8888/sso-test.html'), 1);</pre>
     </details>
   </section>
 </main>
@@ -187,7 +183,6 @@ VALUES ('演示项目', 'demo-app', 'demo-secret',
   const $ = (id) => document.getElementById(id);
   const logEl = $('log');
 
-  let grant = null; // {openId, nickname, token}
   let pendingReturnUrl = null;
 
   function defaults() {
@@ -268,16 +263,11 @@ VALUES ('演示项目', 'demo-app', 'demo-secret',
     return { status: response.status, ok: response.ok, data: data };
   }
 
-  function renderProfile() {
+  function renderProfile(user) {
     const box = $('profile');
     box.classList.remove('empty');
     box.textContent = '';
-    if (!grant) {
-      box.classList.add('empty');
-      box.textContent = '尚未换票。';
-      return;
-    }
-    [['openId', grant.openId], ['nickname', grant.nickname], ['token', grant.token]].forEach(([key, value]) => {
+    [['openId', user.openId], ['nickname', user.nickname]].forEach(([key, value]) => {
       const row = document.createElement('div');
       row.className = 'kv';
       const name = document.createElement('b');
@@ -287,8 +277,6 @@ VALUES ('演示项目', 'demo-app', 'demo-secret',
       row.append(name, val);
       box.append(row);
     });
-    $('btnCheck').disabled = !(grant.openId && grant.token);
-    $('btnLogout').disabled = !grant.token;
   }
 
   async function login() {
@@ -299,7 +287,7 @@ VALUES ('演示项目', 'demo-app', 'demo-secret',
     }
     const result = await api('POST', '/sso/login', { username: s.username, password: s.password });
     if (result.data && result.data.code === 200) {
-      log('登录成功', 'Cookie AIO_SSO 已写入（HttpOnly，页面不可读）', true);
+      log('登录成功', 'Cookie SSO_TOKEN 已写入（HttpOnly，页面不可读）', true);
       if (pendingReturnUrl) {
         log('跳转回授权地址', pendingReturnUrl);
         location.href = pendingReturnUrl;
@@ -309,22 +297,8 @@ VALUES ('演示项目', 'demo-app', 'demo-secret',
     log('登录失败', result.data, false);
   }
 
-  async function info() {
-    const result = await api('GET', '/sso/info');
-    if (result.data && result.data.code === 200) {
-      log('当前登录用户', result.data.data, true);
-    } else {
-      log('未登录或会话失效', result.data, false);
-    }
-  }
-
-  async function auth() {
+  function auth() {
     const s = settings();
-    const probe = await api('GET', '/sso/info');
-    if (!(probe.data && probe.data.code === 200)) {
-      log('无法授权', '当前未登录，请先点击“登录 SSO”；或启动时配置 --aio.sso.login-url=/sso-test.html', false);
-      return;
-    }
     let url;
     try {
       url = new URL('/sso/auth', s.ssoBase);
@@ -347,40 +321,20 @@ VALUES ('演示项目', 'demo-app', 'demo-secret',
       log('换票参数缺失', '请填写 ticket', false);
       return;
     }
-    const result = await api('POST', '/openapi/sso/ticket', {
+    const result = await api('POST', '/sso/checkTicket', {
       appKey: s.appKey, appSecret: s.appSecret, ticket: ticket, sid: s.sid
     });
     if (result.data && result.data.code === 200 && result.data.data) {
-      grant = result.data.data;
-      renderProfile();
+      renderProfile(result.data.data);
       history.replaceState(null, '', location.pathname);
-      log('换票成功', grant, true);
+      log('换票成功', result.data.data, true);
       return;
     }
     log('换票失败', result.data, false);
   }
 
-  async function check() {
-    const s = settings();
-    const result = await api('POST', '/openapi/sso/check', {
-      appKey: s.appKey, appSecret: s.appSecret, openId: grant && grant.openId, token: grant && grant.token
-    });
-    log(result.data && result.data.data === true ? '校验通过' : '校验未通过', result.data,
-        !!(result.data && result.data.data === true));
-  }
-
-  async function logout() {
-    const s = settings();
-    const result = await api('POST', '/openapi/sso/logout', {
-      appKey: s.appKey, appSecret: s.appSecret, token: grant && grant.token
-    });
-    if (result.data && result.data.code === 200) {
-      log('已退出项目', '中心会话已失效，其他项目下次 check 会返回 false', true);
-      grant = null;
-      renderProfile();
-      return;
-    }
-    log('退出失败', result.data, false);
+  function logout() {
+    location.assign('/sso/logout?redirect=' + encodeURIComponent(location.origin + location.pathname));
   }
 
   function showBanner(returnUrl) {
@@ -404,15 +358,12 @@ VALUES ('演示项目', 'demo-app', 'demo-secret',
 
   $('pageOrigin').textContent = location.origin + location.pathname;
   loadSettings();
-  renderProfile();
   applyQuery();
 
   FIELDS.forEach((name) => $(name).addEventListener('change', saveSettings));
   $('btnLogin').addEventListener('click', login);
-  $('btnInfo').addEventListener('click', info);
   $('btnAuth').addEventListener('click', auth);
   $('btnTicket').addEventListener('click', exchangeTicket);
-  $('btnCheck').addEventListener('click', check);
   $('btnLogout').addEventListener('click', logout);
   $('btnClear').addEventListener('click', () => { logEl.textContent = ''; });
   $('btnReset').addEventListener('click', () => {

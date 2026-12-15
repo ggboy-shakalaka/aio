@@ -16,7 +16,6 @@ import java.net.http.HttpResponse;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.time.Duration;
-import java.util.Arrays;
 import java.util.HexFormat;
 import java.util.UUID;
 
@@ -45,7 +44,7 @@ public final class SsoClient {
 
     public SsoUser ticket(String ticket, String sid, HttpServletRequest request, HttpServletResponse response) {
         consumeTransaction(sid, request, response);
-        return post("ticket", JSONObject.of("ticket", ticket, "sid", sid)).getObject("data", SsoUser.class);
+        return checkTicket(ticket, sid);
     }
 
     private static void consumeTransaction(String sid, HttpServletRequest request, HttpServletResponse response) {
@@ -61,19 +60,10 @@ public final class SsoClient {
         throw new SsoException(401, "登录事务已过期或与当前浏览器不匹配");
     }
 
-    /** 会话无效或与 openId 不匹配时返回 false，通信异常抛出 SsoException。 */
-    public boolean check(Long openId, String token) {
-        return post("check", JSONObject.of("openId", openId, "token", token)).getBooleanValue("data");
-    }
-
-    public void logout(String token) {
-        post("logout", JSONObject.of("token", token));
-    }
-
-    private JSONObject post(String action, JSONObject body) {
-        body.put("appKey", config.getAppKey());
-        body.put("appSecret", config.getAppSecret());
-        HttpRequest request = HttpRequest.newBuilder(URI.create(config.getServerUrl() + "/openapi/sso/" + action))
+    private SsoUser checkTicket(String ticket, String sid) {
+        JSONObject body = JSONObject.of("appKey", config.getAppKey(), "appSecret", config.getAppSecret(),
+                "ticket", ticket, "sid", sid);
+        HttpRequest request = HttpRequest.newBuilder(URI.create(config.getServerUrl() + "/sso/checkTicket"))
                 .timeout(Duration.ofSeconds(5))
                 .header("Content-Type", "application/json")
                 .POST(HttpRequest.BodyPublishers.ofString(JSON.toJSONString(body))).build();
@@ -89,7 +79,7 @@ public final class SsoClient {
             if (code.intValue() != 200) {
                 throw new SsoException(code.intValue(), result.getString("msg"));
             }
-            return result;
+            return result.getObject("data", SsoUser.class);
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             throw new SsoException("SSO 请求被中断", e);

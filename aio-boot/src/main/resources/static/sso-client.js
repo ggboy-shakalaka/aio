@@ -2,10 +2,10 @@
  * 业务前端接入 aio-sso 的流程封装（原生 ES Module，无构建依赖）。
  *
  * 服务端对应的三个环节（见 aio-sso 的 SsoClient）：
- *   GET  /sso/bs/auth?redirect=业务回调地址
+ *   GET  /sso/biz/auth?redirect=业务回调地址
  *        业务服务端生成 sso_tx_id 与 sid，写 HttpOnly 事务 Cookie 后 302 到 SSO 的 /sso/auth。
- *   GET  /sso/bs/ticket?ticket=&sid=
- *        业务服务端校验事务 Cookie 与票据，调用 SSO /openapi/sso/ticket 换票并落地本地会话。
+ *   GET  /sso/biz/ticket?ticket=&sid=
+ *        业务服务端校验事务 Cookie 与票据，调用 SSO /sso/checkTicket 换票并落地本地会话。
  *   GET  /sso/logout?redirect=业务页面
  *        SSO 中心注销会话并清 Cookie；redirect 可省略，缺省回登录页。
  *
@@ -16,9 +16,9 @@ export const ENDPOINTS = {
   /** 业务登录态探针：未登录时返回匿名用户（id 为空），也可换成返回 401 的接口。 */
   session: '/system/user/info',
   /** 业务服务端授权入口，参数为 redirect。 */
-  auth: '/sso/bs/auth',
+  auth: '/sso/biz/auth',
   /** 业务服务端回调换票入口。 */
-  ticket: '/sso/bs/ticket',
+  ticket: '/sso/biz/ticket',
   /** 业务会话退出。 */
   logout: '/system/user/logout',
   /** SSO 中心会话退出，参数为 redirect。 */
@@ -30,8 +30,71 @@ export const ENDPOINTS = {
 };
 
 const RETURN_KEY = 'aio.sso.returnTo';
-const ATTEMPT_KEY = 'aio.sso.attemptAt';
 const REQUEST_TIMEOUT = 8000;
+const STEP_SECONDS = 3;
+
+// 与 SsoWebConfig 保持一致。localhost 的业务 Cookie 和认证中心的 Cookie 分属两个站点。
+const center = new URL(location.origin);
+center.hostname = '127.0.0.1';
+const localhost = new URL(location.origin);
+localhost.hostname = 'localhost';
+const consoleOrigins = new Set([center.origin, localhost.origin]);
+let waitEnabled = true;
+const waitReady = new Promise(resolve => {
+  if (window.parent === window) return resolve();
+  const fallback = setTimeout(resolve, 500);
+  window.addEventListener('message', event => {
+    if (event.source !== window.parent || !consoleOrigins.has(event.origin)) return;
+    if (event.data?.type !== 'aio:sso-wait' || typeof event.data.enabled !== 'boolean') return;
+    waitEnabled = event.data.enabled;
+    clearTimeout(fallback);
+    resolve();
+  });
+  // 只发送页面路径，避免泄露回调参数。
+  window.parent.postMessage({ type: 'aio:sso-page', path: location.pathname }, '*');
+});
+
+/** 在动作执行前倒计时，切换业务入口时随 iframe 一起销毁。 */
+export async function beforeStep(title, description, endpoint) {
+  await waitReady;
+  if (!waitEnabled) return;
+  const dialog = document.createElement('dialog');
+  dialog.className = 'countdown';
+  dialog.style.setProperty('--step-duration', STEP_SECONDS + 's');
+  dialog.setAttribute('aria-labelledby', 'actionTitle');
+  dialog.setAttribute('aria-describedby', 'actionDetail');
+  dialog.innerHTML = `
+    <div class="timer"><strong>${STEP_SECONDS}</strong> 秒</div>
+    <div class="action">
+      <h2 id="actionTitle"></h2>
+      <p id="actionDetail"></p>
+      <code></code>
+    </div>
+    <div class="progress"></div>`;
+  dialog.querySelector('h2').textContent = title;
+  dialog.querySelector('p').textContent = description;
+  dialog.querySelector('code').textContent = endpoint;
+  dialog.addEventListener('cancel', event => event.preventDefault());
+  document.body.append(dialog);
+  dialog.showModal();
+
+  const seconds = dialog.querySelector('strong');
+  const deadline = performance.now() + STEP_SECONDS * 1000;
+  return new Promise(resolve => {
+    function tick() {
+      const remaining = deadline - performance.now();
+      if (waitEnabled && remaining > 0) {
+        seconds.textContent = Math.ceil(remaining / 1000);
+        setTimeout(tick, Math.min(remaining, 100));
+        return;
+      }
+      dialog.close();
+      dialog.remove();
+      resolve();
+    }
+    tick();
+  });
+}
 
 export class SsoFlowError extends Error {
   constructor(message, detail) {
@@ -51,7 +114,11 @@ export async function call(path, init = {}) {
       cache: 'no-store',
       ...init,
       signal: controller.signal,
-      headers: { Accept: 'application/json', ...(init.headers || {}) }
+      headers: {
+        Accept: 'application/json',
+        ...(window.parent !== window ? { 'X-Aio-Sso-Frame': '1' } : {}),
+        ...init.headers
+      }
     });
     const raw = await response.text();
     let body = null;
@@ -62,8 +129,9 @@ export async function call(path, init = {}) {
     }
     return { status: response.status, ok: response.ok, body };
   } catch (error) {
-    if (error.name === 'AbortError') throw new SsoFlowError('请求超时：' + path);
-    throw new SsoFlowError('网络异常：' + path, error);
+    const endpoint = path.split('?')[0];
+    if (error.name === 'AbortError') throw new SsoFlowError('请求超时：' + endpoint);
+    throw new SsoFlowError('网络异常：' + endpoint, error);
   } finally {
     clearTimeout(timer);
   }
@@ -75,6 +143,7 @@ export async function call(path, init = {}) {
  * 因此 id 为空同样视为未登录。
  */
 export async function sessionUser() {
+  await beforeStep('即将检查业务会话', '读取 ' + location.host + ' 的业务登录状态。', 'GET ' + ENDPOINTS.session);
   const { status, body } = await call(ENDPOINTS.session);
   if (status === 401) return null;
   if (status !== 200) throw new SsoFlowError('业务会话查询失败：HTTP ' + status);
@@ -84,21 +153,21 @@ export async function sessionUser() {
   return body.data && body.data.id != null ? body.data : null;
 }
 
-/** 顶层导航到业务授权入口，事务 Cookie 必须由服务端写入，前端不参与。 */
-export function beginLogin(returnTo = location.href) {
+export async function beginLogin(returnTo = location.href) {
+  await beforeStep('即将发起 SSO 授权', '认证中心会检查登录状态，已有中心会话时可跳过密码登录。', 'GET ' + ENDPOINTS.auth + ' → /sso/auth');
   const back = localPath(returnTo) || ENDPOINTS.home;
   try {
     sessionStorage.setItem(RETURN_KEY, back);
-    sessionStorage.setItem(ATTEMPT_KEY, String(Date.now()));
   } catch {
     /* 隐私模式下忽略，退化为回首页 */
   }
-  const callback = location.origin + ENDPOINTS.callback;
-  location.assign(ENDPOINTS.auth + '?redirect=' + encodeURIComponent(callback));
+  const callback = new URL(ENDPOINTS.callback, location.origin);
+  location.assign(ENDPOINTS.auth + '?redirect=' + encodeURIComponent(callback.href));
 }
 
 /** 票据只能换一次且 60 秒内有效，失败后必须重新走 beginLogin。 */
 export async function exchangeTicket(ticket, sid) {
+  await beforeStep('即将兑换一次性票据', '业务服务将校验登录事务，并用票据建立本地会话。', 'GET ' + ENDPOINTS.ticket);
   const query = new URLSearchParams({ ticket, sid });
   const { status, body } = await call(ENDPOINTS.ticket + '?' + query);
   if (status === 401) {
@@ -112,14 +181,15 @@ export async function exchangeTicket(ticket, sid) {
 
 /** 先清业务会话，再跳 SSO 中心退出，最后回业务首页并停在已退出状态。 */
 export async function logout() {
-  try {
-    await call(ENDPOINTS.logout, { method: 'POST' });
-  } catch (error) {
-    console.warn('业务会话清理失败，继续退出 SSO', error);
-  }
-  clearAttempt();
-  const back = ENDPOINTS.home + '?logout=1';
-  location.assign(ENDPOINTS.ssoLogout + '?redirect=' + encodeURIComponent(location.origin + back));
+  await beforeStep('即将退出业务系统', '只清除 ' + location.host + ' 的业务会话。', 'POST ' + ENDPOINTS.logout);
+  const { ok, body } = await call(ENDPOINTS.logout, { method: 'POST' });
+  if (!ok || body?.code !== 200) throw new SsoFlowError(body?.msg || '业务会话清理失败');
+  await beforeStep('即将退出 SSO', '注销认证中心会话，另一入口已有的业务会话仍然保留。', 'GET ' + center.host + ENDPOINTS.ssoLogout);
+  const back = new URL(ENDPOINTS.home, location.origin);
+  back.searchParams.set('logout', '1');
+  const url = new URL(ENDPOINTS.ssoLogout, center);
+  url.searchParams.set('redirect', back.href);
+  location.assign(url.href);
 }
 
 /** 只接受同源地址，避免把回跳目标变成开放重定向。 */
@@ -127,20 +197,10 @@ export function localPath(target) {
   if (!target) return null;
   try {
     const url = new URL(target, location.origin);
-    if (url.origin !== location.origin) return null;
+    if (url.origin !== location.origin || url.pathname.startsWith('//')) return null;
     return url.pathname + url.search + url.hash;
   } catch {
     return null;
-  }
-}
-
-/** 防止业务会话没建立时在两个地址之间反复重定向。 */
-export function attemptedRecently(milliseconds = 20000) {
-  try {
-    const value = Number(sessionStorage.getItem(ATTEMPT_KEY) || 0);
-    return value > 0 && Date.now() - value < milliseconds;
-  } catch {
-    return false;
   }
 }
 
@@ -151,13 +211,5 @@ export function consumeReturn() {
     return value;
   } catch {
     return null;
-  }
-}
-
-export function clearAttempt() {
-  try {
-    sessionStorage.removeItem(ATTEMPT_KEY);
-  } catch {
-    /* 忽略 */
   }
 }

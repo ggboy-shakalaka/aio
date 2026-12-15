@@ -2,20 +2,17 @@
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8">
+<meta name="referrer" content="no-referrer">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>SSO 回调处理</title>
 <link rel="stylesheet" href="./sso-client.css">
 </head>
 <body>
 <main>
-  <h1>SSO 回调处理</h1>
-  <p class="sub">
-    SSO 授权成功后会跳到本页并带上 <code>ticket</code> 与 <code>sid</code>；
-    本页只负责把它们交给业务服务端换票，票据不落本地存储。
-  </p>
-
   <section class="card">
-    <h2>处理进度</h2>
+    <div class="eyebrow">SSO · 授权回调</div>
+    <h1>正在确认登录结果</h1>
+    <p class="sub">票据仅可使用一次，请勿刷新页面。</p>
     <ol class="steps">
       <li id="step-receive">
         <span class="icon">1</span>
@@ -46,12 +43,13 @@
 </main>
 
 <script type="module">
-  import { ENDPOINTS, SsoFlowError, beginLogin, clearAttempt, consumeReturn, exchangeTicket, sessionUser } from './sso-client.js';
+  import { ENDPOINTS, SsoFlowError, beforeStep, beginLogin, consumeReturn, exchangeTicket, sessionUser } from './sso-client.js';
 
   const params = new URLSearchParams(location.search);
   const ticket = params.get('ticket');
   const sid = params.get('sid');
-  const retryAfter = ENDPOINTS.home;
+  // 立即清理地址栏，避免刷新后重复提交。票据只保留在当前模块中。
+  history.replaceState(null, '', ENDPOINTS.callback);
 
   function mark(name, state, detail) {
     const item = document.getElementById('step-' + name);
@@ -65,27 +63,22 @@
 
   function showError(error) {
     const box = document.getElementById('errorBox');
+    document.querySelector('h1').textContent = '登录未完成';
+    document.querySelector('.sub').hidden = true;
     box.hidden = false;
     document.getElementById('errorText').textContent = error.message || String(error);
-    if (error instanceof SsoFlowError && error.detail) {
-      console.error(error.detail);
-    }
-  }
-
-  function short(value) {
-    return value.length <= 8 ? value : value.slice(0, 8) + '…';
   }
 
   async function boot() {
+    mark('receive', 'run', '等待检查参数');
+    await beforeStep('已收到 SSO 回调', '即将检查一次性票据和登录事务编号是否齐全。', ENDPOINTS.callback);
     if (!ticket || !sid) {
       mark('receive', 'fail', '回调地址缺少 ticket 或 sid');
       showError(new SsoFlowError('这不是一次有效的授权回调，请从业务页面重新发起登录'));
       return;
     }
 
-    mark('receive', 'ok', 'ticket=' + short(ticket) + '，sid=' + sid);
-    // 票据 60 秒内只能消费一次，先去掉地址栏参数，避免刷新重复提交
-    history.replaceState(null, '', ENDPOINTS.callback);
+    mark('receive', 'ok', '已收到 ticket 和 sid');
 
     mark('exchange', 'run', '正在换票…');
     try {
@@ -108,21 +101,23 @@
     }
     if (!user) {
       mark('session', 'fail', '换票成功，但业务接口仍返回未登录');
-      showError(new SsoFlowError('业务服务端换票后没有建立本地会话，请检查 /sso/bs/ticket 里的登录逻辑'));
+      showError(new SsoFlowError('业务服务端换票后没有建立本地会话，请检查 /sso/biz/ticket 里的登录逻辑'));
       return;
     }
     mark('session', 'ok', '已登录：' + (user.username || user.id));
 
     mark('back', 'run', '正在返回业务页面…');
-    clearAttempt();
-    location.replace(consumeReturn() || ENDPOINTS.home);
+    await beforeStep('业务会话已建立', '即将返回业务展示页，重新读取登录用户。', ENDPOINTS.home);
+    const back = new URL(consumeReturn() || ENDPOINTS.home, location.origin);
+    back.searchParams.set('ssoReturn', '1');
+    location.replace(back);
   }
 
   document.getElementById('btnRetry').addEventListener('click', () => {
-    clearAttempt();
-    beginLogin(retryAfter);
+    beginLogin(ENDPOINTS.home);
   });
-  document.getElementById('btnHome').addEventListener('click', () => {
+  document.getElementById('btnHome').addEventListener('click', async () => {
+    await beforeStep('即将返回业务展示页', '重新检查当前站点的业务会话。', ENDPOINTS.home);
     location.assign(ENDPOINTS.home);
   });
 

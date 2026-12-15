@@ -22,5 +22,4 @@ public class SsoProjectEntity extends BaseEntity {
     @TableField(typeHandler = Fastjson2TypeHandler.class)
     private List<String> redirectUris;
     private Boolean enabled;
-    private Boolean defaultAllowLogin;
 }

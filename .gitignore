@@ -4,4 +4,4 @@ target
 *.iml
 data.db
 
-*/application-local.properties
+**/application-local.properties

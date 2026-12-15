@@ -12,6 +12,4 @@ import lombok.Setter;
 public class SsoUser {
     private Long openId;
     private String nickname;
-    /** 供接入服务调用 check 和 logout，勿直接返回浏览器。 */
-    private String token;
 }

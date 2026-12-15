@@ -1,10 +1,10 @@
 @baseUrl = http://127.0.0.1:8888
 @appKey = demo-app
 @appSecret = demo-secret
-@redirectUri = http://127.0.0.1:8080/callback
+@redirectUri = http://localhost:8888/sso-callback.html
 @sid = demo
 
-### 本地 Demo 登录。先按 aio-sso/README.md 创建演示账号，后续请求复用 AIO_SSO Cookie
+### 本地 Demo 登录。先按 aio-sso/README.md 创建演示账号，后续请求复用 SSO_TOKEN Cookie
 POST {{baseUrl}}/sso/login
 Content-Type: application/json
 
@@ -13,15 +13,12 @@ Content-Type: application/json
     "password": "demo123"
 }
 
-### 当前登录用户
-GET {{baseUrl}}/sso/info
-
 ### 查看授权重定向。浏览器仅传 appKey，redirectUri 须与项目 redirect_uris 一致，从响应 Location 取出 ticket
 # @no-redirect
 GET {{baseUrl}}/sso/auth?appKey={{appKey}}&redirectUri={{redirectUri}}&sid={{sid}}
 
-### 60 秒内换票。将 ticket 替换为上一步返回的值
-POST {{baseUrl}}/openapi/sso/ticket
+### 60 秒内换票，返回 openId 和 nickname。将 ticket 替换为上一步返回的值
+POST {{baseUrl}}/sso/checkTicket
 Content-Type: application/json
 
 {
@@ -31,23 +28,6 @@ Content-Type: application/json
     "sid": "{{sid}}"
 }
 
-### 使用换票返回的 data.openId 和 data.token 校验会话
-POST {{baseUrl}}/openapi/sso/check
-Content-Type: application/json
-
-{
-    "appKey": "{{appKey}}",
-    "appSecret": "{{appSecret}}",
-    "openId": {{openId}},
-    "token": "{{token}}"
-}
-
-### 退出后再次校验会返回 false
-POST {{baseUrl}}/openapi/sso/logout
-Content-Type: application/json
-
-{
-    "appKey": "{{appKey}}",
-    "appSecret": "{{appSecret}}",
-    "token": "{{token}}"
-}
+### 使用登录时保存的 SSO_TOKEN Cookie 注销中心会话
+# @no-redirect
+GET {{baseUrl}}/sso/logout

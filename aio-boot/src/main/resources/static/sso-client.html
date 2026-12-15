@@ -3,213 +3,132 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>业务系统 · SSO 登录</title>
+<title>业务系统 · 登录状态</title>
 <link rel="stylesheet" href="./sso-client.css">
 </head>
 <body>
 <main>
-  <h1>业务系统</h1>
-  <p class="sub">当前地址 <code id="here"></code></p>
+  <section class="card" aria-live="polite">
+    <div class="eyebrow">业务系统 <span id="host"></span></div>
 
-  <section class="card">
-    <h2>登录状态</h2>
-
-    <div class="view active" id="viewLoading">
-      <p><span class="spinner"></span>正在检测业务登录状态…</p>
+    <div id="loading">
+      <h1><span class="spinner"></span>正在检查登录状态</h1>
+      <p class="muted">如果没有业务会话，将自动前往 SSO 认证中心。</p>
     </div>
 
-    <div class="view" id="viewUser">
-      <div class="notice ok">已登录。业务会话由服务端 Cookie 维护，页面只渲染展示字段。</div>
-      <div id="profile"></div>
+    <div id="user" hidden>
+      <h1 class="success">
+        <svg width="30" height="30" viewBox="0 0 32 32" aria-hidden="true">
+          <circle cx="16" cy="16" r="16" fill="currentColor"/>
+          <path d="m9 16 5 5 9-10" fill="none" stroke="white" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+        </svg>
+        登录成功
+      </h1>
+      <p class="sub" id="source"></p>
+      <dl class="profile">
+        <dt>用户名</dt><dd id="name"></dd>
+        <dt>用户 ID</dt><dd id="uid"></dd>
+        <dt>权限等级</dt><dd id="level"></dd>
+        <dt>校验时间</dt><dd id="time"></dd>
+      </dl>
       <div class="actions">
-        <button class="primary" id="btnLogout">退出登录</button>
-        <button id="btnRefresh">重新检测</button>
+        <button class="primary" id="authorize">验证免登录</button>
+        <button id="refresh">重新检测</button>
+        <button class="danger" id="logout">退出登录</button>
       </div>
+      <p class="hint">验证免登录会重新发起 SSO 授权。若中心会话有效，将跳过密码登录，直接进入回调页。</p>
     </div>
 
-    <div class="view" id="viewLoggedOut">
-      <div class="notice">已退出登录。业务会话已清理，SSO 中心会话也已注销。</div>
+    <div id="signedOut" hidden>
+      <h1>已退出登录</h1>
+      <p class="muted">当前站点未检测到业务会话。</p>
+      <div class="actions"><button class="primary" id="login">重新登录</button></div>
+    </div>
+
+    <div id="redirect" hidden>
+      <h1><span class="spinner"></span>正在前往认证中心</h1>
+      <p class="muted">完成授权后将自动回到当前站点。</p>
+    </div>
+
+    <div id="error" hidden>
+      <h1>校验未完成</h1>
+      <p class="notice error" id="message"></p>
       <div class="actions">
-        <button class="primary" id="btnLoginAgain">重新登录</button>
+        <button class="primary" id="retry">重新登录</button>
+        <button id="probe">重试检测</button>
       </div>
     </div>
-
-    <div class="view" id="viewRedirect">
-      <p><span class="spinner"></span>未登录，正在跳转 SSO 授权…</p>
-      <p class="muted">若浏览器没有自动跳转，<button class="link" id="btnManual">点此继续</button>。</p>
-    </div>
-
-    <div class="view" id="viewRetry">
-      <div class="notice">
-        上次登录没有建立业务会话，已停止自动跳转以免循环。可能原因：SSO 未登录、票据过期，
-        或业务服务端换票后没有调用本地登录。
-      </div>
-      <div class="actions">
-        <button class="primary" id="btnRetry">重新登录</button>
-      </div>
-    </div>
-
-    <div class="view" id="viewError">
-      <div class="notice error" id="errorText"></div>
-      <pre id="errorDetail" hidden></pre>
-      <div class="actions">
-        <button class="primary" id="btnRelogin">重新登录</button>
-        <button id="btnRetryProbe">重试检测</button>
-      </div>
-    </div>
-  </section>
-
-  <section class="card">
-    <h2>接入说明</h2>
-    <p class="muted">
-      本页对应序列图里的“业务前端”：发起业务请求得到 401 后，顶层导航到业务服务端授权入口，
-      由服务端生成事务 Cookie 并 302 到 SSO；SSO 回跳带 ticket 与 sid，由回调页交给服务端换票。
-    </p>
-    <ol class="muted" style="margin:8px 0 0;padding-left:20px">
-      <li>业务接口返回 401（本 Demo 的匿名用户 id 为空），前端不做任何票据计算。</li>
-      <li><code>/sso/bs/auth?redirect=&lt;回调地址&gt;</code>：服务端写 <code>sso_tx_{sid}</code> 后 302 到 SSO。</li>
-      <li><code>/sso-callback.html?ticket=&amp;sid=</code>：回调页把两者交给 <code>/sso/bs/ticket</code>。</li>
-      <li>服务端换票成功并落地本地会话后，回调页回到业务页面。</li>
-      <li>退出时先清业务会话，再跳 <code>/sso/logout</code> 注销中心会话。</li>
-    </ol>
-    <details>
-      <summary>本地联调要登记的回调地址</summary>
-      <pre>INSERT INTO sso_project (name, app_key, app_secret, redirect_uris, enabled, default_allow_login)
-VALUES ('演示项目', 'demo-app', 'demo-secret',
-        JSON_ARRAY('http://127.0.0.1:8888/sso-callback.html'), 1, 1);
-
-# 未登录时需要 SSO 登录页，否则 /sso/auth 返回业务码 401
-java -jar aio-boot/target/aio-boot-0.0.1-SNAPSHOT.jar ^
-  --server.port=8888 ^
-  --aio.sso.login-url=/sso-login.html</pre>
-    </details>
   </section>
 </main>
 
 <script type="module">
-  import {
-    ENDPOINTS, SsoFlowError, attemptedRecently, beginLogin, clearAttempt, logout, sessionUser
-  } from './sso-client.js';
+  import { beginLogin, logout, sessionUser } from './sso-client.js';
 
-  const views = {
-    loading: document.getElementById('viewLoading'),
-    user: document.getElementById('viewUser'),
-    loggedOut: document.getElementById('viewLoggedOut'),
-    redirect: document.getElementById('viewRedirect'),
-    retry: document.getElementById('viewRetry'),
-    error: document.getElementById('viewError')
-  };
+  const byId = id => document.getElementById(id);
+  const params = new URLSearchParams(location.search);
+  const signedOut = params.get('logout') === '1';
+  const fromCallback = params.get('ssoReturn') === '1';
+  params.delete('logout');
+  params.delete('ssoReturn');
+  const home = location.pathname + (params.size ? '?' + params : '') + location.hash;
+  history.replaceState(null, '', home);
+  byId('host').textContent = location.host;
 
-  const here = () => location.pathname + location.search + location.hash;
-  const justLoggedOut = new URLSearchParams(location.search).get('logout') === '1';
-
-  let loggedIn = false;
-
-  if (justLoggedOut) history.replaceState(null, '', location.pathname);
-
-  function setView(name) {
-    Object.entries(views).forEach(([key, element]) => {
-      element.classList.toggle('active', key === name);
-    });
-  }
-
-  function row(name, value) {
-    const line = document.createElement('div');
-    line.className = 'kv';
-    const key = document.createElement('b');
-    key.textContent = name;
-    const val = document.createElement('span');
-    val.textContent = value == null || value === '' ? '—' : String(value);
-    line.append(key, val);
-    return line;
-  }
-
-  function renderProfile(user) {
-    const box = document.getElementById('profile');
-    box.textContent = '';
-    box.append(
-      row('用户 ID', user.id),
-      row('用户名', user.username),
-      row('权限等级', user.level),
-      row('会话', 'HttpOnly Cookie，页面不可读')
-    );
+  function show(view) {
+    for (const id of ['loading', 'user', 'signedOut', 'redirect', 'error']) {
+      byId(id).hidden = id !== view;
+    }
   }
 
   function showError(error) {
-    document.getElementById('errorText').textContent = error.message || String(error);
-    const pre = document.getElementById('errorDetail');
-    if (error instanceof SsoFlowError && error.detail) {
-      pre.hidden = false;
-      pre.textContent = error.detail.stack || String(error.detail);
-    } else {
-      pre.hidden = true;
-      pre.textContent = '';
-    }
-    setView('error');
+    byId('message').textContent = error.message;
+    show('error');
   }
 
-  function goLogin() {
-    setView('redirect');
-    beginLogin(here());
+  function login() {
+    show('redirect');
+    return beginLogin(home).catch(showError);
   }
 
-  async function boot() {
-    setView('loading');
+  async function check(initial = false) {
+    show('loading');
     try {
       const user = await sessionUser();
-      if (user) {
-        loggedIn = true;
-        renderProfile(user);
-        setView('user');
-        return;
+      if (!user) {
+        if (initial && signedOut) return show('signedOut');
+        // 回调后会话仍为空时停止，避免登录耗时超过固定时间窗口导致循环跳转。
+        if (initial && fromCallback) throw new Error('授权返回后未检测到业务会话，请重新登录。');
+        return login();
       }
-      loggedIn = false;
-      if (justLoggedOut) {
-        setView('loggedOut');
-        return;
-      }
-      if (attemptedRecently()) {
-        setView('retry');
-        return;
-      }
-      goLogin();
+      byId('name').textContent = user.username || '—';
+      byId('uid').textContent = user.id;
+      byId('level').textContent = user.level ?? '—';
+      byId('time').textContent = new Date().toLocaleTimeString('zh-CN', { hour12: false });
+      byId('source').textContent = initial && fromCallback
+        ? '已完成 SSO 授权和换票，业务会话校验通过。'
+        : '检测到已有业务会话，本次未发起 SSO 授权。';
+      show('user');
     } catch (error) {
       showError(error);
     }
   }
 
-  document.getElementById('here').textContent = location.origin + here();
-
-  document.getElementById('btnRefresh').addEventListener('click', boot);
-  document.getElementById('btnRetryProbe').addEventListener('click', boot);
-  document.getElementById('btnRetry').addEventListener('click', () => {
-    clearAttempt();
-    goLogin();
-  });
-  document.getElementById('btnManual').addEventListener('click', goLogin);
-  document.getElementById('btnLoginAgain').addEventListener('click', goLogin);
-  document.getElementById('btnRelogin').addEventListener('click', () => {
-    clearAttempt();
-    goLogin();
-  });
-  document.getElementById('btnLogout').addEventListener('click', async (event) => {
-    const button = event.currentTarget;
-    button.disabled = true;
+  for (const id of ['authorize', 'login', 'retry']) byId(id).onclick = login;
+  for (const id of ['refresh', 'probe']) byId(id).onclick = () => check();
+  byId('logout').onclick = async () => {
+    byId('user').inert = true;
     try {
       await logout();
-      loggedIn = false;
     } catch (error) {
+      byId('user').inert = false;
       showError(error);
-      button.disabled = false;
     }
-  });
+  };
 
-  // 页面从 bfcache 恢复时状态可能已过期
-  window.addEventListener('pageshow', (event) => {
-    if (event.persisted && loggedIn) boot();
+  window.addEventListener('pageshow', event => {
+    if (event.persisted) location.reload();
   });
-
-  boot();
+  check(true);
 </script>
 </body>
 </html>

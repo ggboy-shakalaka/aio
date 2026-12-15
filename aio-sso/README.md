@@ -1,6 +1,6 @@
 # aio-sso 接入
 
-仅供本地 Demo。服务端直接比较明文密码和项目凭证。浏览器授权只传 `appKey`，换票、校验和退出由业务服务通过 JSON 提交 `appKey` 和 `appSecret`。请勿将 `appSecret` 放在浏览器或 URL 中。
+仅供本地 Demo。服务端直接比较明文密码和项目凭证。浏览器授权只需提供项目的 `appKey`，换票由业务服务通过 JSON 提交 `appKey` 和 `appSecret`。请勿将 `appSecret` 放在浏览器或 URL 中。
 
 SDK 适用于 Java 21、Jakarta Servlet 6 及以上的业务服务，不注册 Controller 或拦截器。业务服务自行定义路由和本地会话。
 
@@ -10,10 +10,17 @@ SDK 适用于 Java 21、Jakarta Servlet 6 及以上的业务服务，不注册 C
 
 - `sso_user` 填写用户名、明文密码和昵称。仅限本地 Demo，请使用虚构账号。已有密码哈希不会自动转换，需为演示账号重新设置明文密码。
 - `sso_project` 填写名称、唯一的 `app_key` 和对应的 `app_secret`，两者都区分大小写。`redirect_uris` 为允许的回调地址 JSON 数组，按完整地址精确匹配并忽略 `#` 片段；为空时拒绝授权请求并返回业务码 403，避免被用作开放重定向。
-- `default_allow_login` 默认关闭。关闭时需预先写入 `sso_user_project_link(user_id, project_id)`。开启时允许在首次换票时自动建立关联。已有关联的 `enabled` 优先，禁用用户或项目则始终拒绝。关联主键即 `openId`，停用请更新 `enabled`，删除重建会更换身份。
-- 用户、项目和用户项目关联使用 1 秒 Redis 读缓存，停用、改密或调整回调地址最迟 1 秒生效；多实例共享同一份缓存。
+- 只有启用的用户和项目才能完成授权和换票。首次换票时自动创建 `sso_user_project_link`，后续按 `(user_id, project_id)` 复用关联主键作为 `openId`。业务系统根据 `openId` 决定准入，删除关联会导致下次换票生成新身份。
+- 用户、项目和用户项目关联直接查询 MySQL。Redis 保存登录会话和一次性票据。
 
-登录页由接入方提供。设置 `SSO_LOGIN_URL` 指向认证服务同源的登录页，例如 `/login`。未登录时，授权入口会附加 `returnUrl`，页面应只接受本站授权路径，登录成功后导航回该地址。未配置登录页时，未登录请求返回业务码 401，登录后重新访问原授权地址即可。
+登录页由接入方提供。设置 `SSO_LOGIN_URL` 指向认证服务同源的登录页，例如 `/sso-login.html`。未登录时，授权入口会附加 `appKey`、`sid` 和 `redirectUri`，登录成功后携带这三个参数返回本站 `/sso/auth`。登录页配置置空时，未登录请求返回业务码 401。
+
+旧库升级前，先把需要保留的用户准入限制移到业务系统。停止旧版服务后，仅对仍存在的旧列执行以下语句。关联记录及其主键保持不变。Redis 中的用户会话索引和票据改为直接保存会话标识，旧版中心会话需要重新登录，未换取的旧票据需要重新申请。
+
+```sql
+ALTER TABLE sso_user_project_link DROP COLUMN enabled;
+ALTER TABLE sso_project DROP COLUMN default_allow_login;
+```
 
 已有项目表且尚无 `app_key`、`app_secret` 两列时，先执行一次以下 MySQL 升级脚本。它为各项目生成独立的凭证，保留原项目主键和用户关联。接入时从数据库读取对应项目的两列配置 SDK。全新建表可直接跳到演示数据。
 
@@ -34,44 +41,32 @@ ALTER TABLE sso_project
 
 ```sql
 INSERT INTO sso_user (username, password, nickname) VALUES ('demo', 'demo123', '演示用户');
-INSERT INTO sso_project (name, app_key, app_secret, redirect_uris, default_allow_login)
-VALUES ('演示项目', 'demo-app', 'demo-secret', JSON_ARRAY('http://127.0.0.1:8080/callback'), 1);
+INSERT INTO sso_project (name, app_key, app_secret, redirect_uris)
+VALUES ('演示项目', 'demo-app', 'demo-secret',
+        JSON_ARRAY('http://127.0.0.1:8888/sso-callback.html',
+                   'http://localhost:8888/sso-callback.html'));
 ```
 
-## 本地多端口联调
+## 本地单端口联调
 
-`aio-boot` 自带登录页 `aio-boot/src/main/resources/static/sso-login.html` 和联调测试页 `static/sso-test.html`，都不需要登录即可访问。用 `start-multi-port.ps1` 让一个进程同时监听多个端口：
+启动 `aio-boot` 后打开 [业务系统 A](http://127.0.0.1:8888/sso-console.html) 或 [业务系统 B](http://localhost:8888/sso-console.html)。服务只监听 8888。两个入口共用同一个进程和 `demo-app`，浏览器按主机名分别保存业务 Cookie `X-Token`。认证中心统一使用 `http://127.0.0.1:8888`。
 
-```powershell
-./start-multi-port.ps1
-# 若提示禁止运行脚本：
-# powershell -ExecutionPolicy Bypass -File .\start-multi-port.ps1
-# 等价于
-java -jar aio-boot/target/aio-boot-0.0.1-SNAPSHOT.jar `
-  --server.port=8888 `
-  --aio.server.additional-ports=8889 `
-  --aio.sso.login-url=/sso-login.html
-```
-
-`aio.server.additional-ports` 由 `MultiPortConfig` 追加 Tomcat Connector，多个端口共享同一个 Spring 上下文；SSO 会话仍存放在 Redis，因此跨端口共用。项目 `redirect_uris` 需要登记每个要访问的端口：
+当前演示的业务登录只将 `openId = 101` 映射到 `system_user.id = 1`。请确认业务用户存在。全新演示库可在首次换票前为演示账号预留该身份。已有映射请保留原主键，按实际 `openId` 配置业务端。
 
 ```sql
-INSERT INTO sso_user (username, password, nickname) VALUES ('demo', 'demo123', '演示用户');
-INSERT INTO sso_project (name, app_key, app_secret, redirect_uris, enabled, default_allow_login)
-VALUES ('演示项目', 'demo-app', 'demo-secret',
-        JSON_ARRAY('http://127.0.0.1:8888/sso-test.html',
-                   'http://127.0.0.1:8889/sso-test.html'), 1, 1);
+INSERT INTO sso_user_project_link (id, user_id, project_id)
+SELECT 101, u.id, p.id FROM sso_user u CROSS JOIN sso_project p
+WHERE u.username = 'demo' AND p.app_key = 'demo-app';
 ```
 
-打开 `http://127.0.0.1:8889/sso-test.html`，SSO 服务地址填 `http://127.0.0.1:8888`，依次点击登录、授权、换票、校验、退出。Cookie `AIO_SSO` 不区分端口，登录一次两个端口都能直接授权；退出项目会让中心会话失效。票据 60 秒内只能换一次，刷新回调页后重新授权即可。
+1. 先打开业务系统 A。右侧 `sso-client.html` 读取业务会话，未登录时通过 `/sso/biz/auth` 发起授权。中心需要密码时显示 `sso-login.html`。
+2. 登录后，`sso-callback.html` 通过 `/sso/biz/ticket` 完成换票，确认会话后返回展示页。校验台默认勾选“每步等待 3 秒”。取消勾选会结束当前倒计时并跳过后续弹窗，切换入口时保留选择。
+3. 切换到业务系统 B。首次进入时，B 应通过认证中心跳过密码输入并单独换票。已有业务会话时可点击“验证免登录”再次授权。
+4. 在 B 点击“退出登录”。B 的业务会话和中心会话会被清理。切回 A 仍可读取 A 的业务会话，此时点击“验证免登录”应要求重新输入密码。
 
-`sso-login.html` 用于 `/sso/auth` 未登录时的登录：接收 `appKey`、`sid`、`redirectUri`（或同源 `returnUrl`），调用 `/sso/login` 成功后自动回到 `/sso/auth`，再由 SSO 签发 ticket。`sso-test.html` 保留为逐接口调试台。
+切换入口、授权、回调和退出都在右侧 iframe 内完成。请从同一个校验台切换 A、B，外层地址保持不变。
 
-`sso-console.html` 是联调台：左侧列出 8888 / 8889 / 8890 三个端口的业务页 tab，右侧用 iframe 加载对应端口，便于观察一次登录能否跨端口授权、退出是否联动。端口列表可用 `?ports=8888,8889` 覆盖；每个端口都要把 `http://127.0.0.1:<port>/sso-callback.html` 登记到项目 `redirect_uris`。三个端口启动示例：
-
-```powershell
-./start-multi-port.ps1 -AdditionalPorts 8889,8890
-```
+`local` 配置下，`SsoConsoleCookieFilter` 为本机 iframe 的业务会话、登录事务和中心会话设置带 `AIO_FRAME_` 前缀的分区 Cookie。请使用支持 [分区 Cookie](https://developer.mozilla.org/zh-CN/docs/Web/HTTP/Reference/Headers/Set-Cookie#partitioned) 的浏览器。切换校验台本身的主机名会使用另一组分区。直接打开业务页面仍使用原有 Cookie，首次进入校验台需要单独登录。
 
 ## 引入客户端
 
@@ -94,13 +89,12 @@ import zhaizq.aio.sso.sdk.SsoUser;
 SsoClient client = new SsoClient(new SsoConfig("http://127.0.0.1:8888", "demo-app", "demo-secret"));
 ```
 
-1. 业务服务在浏览器顶层导航请求中调用 `client.auth("http://127.0.0.1:8080/callback", response)`，然后结束响应。SDK 写入 10 分钟的事务 Cookie 并返回 302。
+1. 业务服务在浏览器顶层导航请求中调用 `client.auth("http://localhost:8888/sso-callback.html", response)`，然后结束响应。SDK 写入 10 分钟的事务 Cookie 并返回 302。
 2. 回调携带 `ticket` 和 `sid`。业务服务从回调请求中取出两者，调用 `SsoUser user = client.ticket(ticket, sid, request, response);`。发起登录和换票的业务请求须能携带同一主机的事务 Cookie。票据有效期 60 秒，仅能消费一次，失败后重新发起授权。
-3. 用 `user.getOpenId()` 关联业务账号，`user.getNickname()` 作为展示名。建立业务会话时将 `user.getToken()` 存在服务端。不要将整个 `SsoUser` 返回给浏览器。
-4. 调用 `client.check(user.getOpenId(), user.getToken())`。SDK 自动传入项目凭证。缺少 openId、身份不匹配、会话过期或授权被禁用时返回 false。项目凭证错误时抛出业务码为 401 的 `SsoException`。
-5. 退出时先取出 Token 并清除本地会话，再调用 `client.logout(token)`。对应的 SSO 浏览器会话失效，其他项目下次 check 会返回 false。业务系统自行处理本地会话，不接收主动下线通知。
+3. 用 `user.getOpenId()` 关联业务账号，`user.getNickname()` 作为展示名。业务系统自行建立并校验本地会话。
+4. 退出时先清除本地会话，再让浏览器访问认证中心的 `GET /sso/logout`，由认证中心根据 Cookie 注销 SSO 会话。其他业务系统已建立的本地会话仍由各自维护。
 
-同一账号再次使用密码登录成功后，旧 SSO 会话失效，旧会话的项目 Token 在下次 `check` 时返回 false。使用同一 SSO 会话进入其他项目不会挤掉已登录的项目。
+同一账号再次使用密码登录成功后，旧 SSO 会话失效。使用现有 SSO 会话进入其他项目时，换票不会替换中心会话。
 
 ## 服务端接口
 
@@ -108,12 +102,7 @@ SsoClient client = new SsoClient(new SsoConfig("http://127.0.0.1:8888", "demo-ap
 
 | 方法及地址 | 调用方 | 说明 |
 | --- | --- | --- |
-| POST /sso/login | 登录页 | JSON 提交 username 和 password，服务端直接比较明文密码，成功后设置 7 天的 AIO_SSO Cookie |
-| GET /sso/info | 登录页 | 返回 username、nickname |
+| POST /sso/login | 登录页 | JSON 提交 username 和 password，服务端直接比较明文密码，成功后设置 7 天的 SSO_TOKEN Cookie |
 | GET /sso/auth | 浏览器 | 参数 appKey、redirectUri、sid，redirectUri 须与项目登记的 redirect_uris 一致，成功后重定向并附加 ticket 和 sid |
-| GET /sso/logout | 浏览器 | 注销中心会话并清除 AIO_SSO Cookie；redirect 可选，缺省回登录页并带 logout=1 |
-| POST /openapi/sso/ticket | SDK | 校验事务并换取 openId、nickname、token |
-| POST /openapi/sso/check | SDK | 校验项目凭证、中心会话和用户授权 |
-| POST /openapi/sso/logout | SDK | 注销凭证对应的中心会话 |
-
-后三个接口的 JSON 都包含 `appKey` 和 `appSecret`。换票另传 `ticket`、`sid`，校验另传 `openId`、`token`，退出另传 `token`。
+| GET /sso/logout | 浏览器 | 注销中心会话并清除 SSO_TOKEN Cookie；redirect 可选，缺省回登录页并带 logout=1 |
+| POST /sso/checkTicket | SDK | JSON 提交 appKey、appSecret、ticket、sid，成功后返回 openId、nickname |

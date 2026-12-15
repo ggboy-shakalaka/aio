@@ -3,196 +3,202 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>SSO 多端口联调台</title>
+<title>AIO · 单点登录校验台</title>
 <link rel="stylesheet" href="./sso-client.css">
 <style>
-  html, body { height: 100%; }
-  body.console {
-    padding: 0;
-    overflow: hidden;
-    display: flex;
-    flex-direction: column;
-  }
-  .console-header {
-    display: flex;
-    align-items: baseline;
-    gap: 12px;
-    padding: 12px 20px;
-    background: #fff;
-    border-bottom: 1px solid var(--line);
-    flex-wrap: wrap;
-  }
-  .console-header h1 { font-size: 16px; margin: 0; }
-  .console-header .hint { color: var(--muted); font-size: 12px; }
-  main.console-main {
-    flex: 1;
-    display: flex;
+  body {
+    display: grid;
+    grid-template-columns: 252px minmax(0, 1fr);
+    grid-template-rows: 100dvh;
     min-height: 0;
-    max-width: none;
-    margin: 0;
+    padding: 0;
+    background: white;
   }
-  .sidebar {
-    width: 208px;
-    flex: 0 0 208px;
+  svg { flex-shrink: 0; }
+  aside {
     display: flex;
     flex-direction: column;
-    gap: 6px;
-    padding: 12px;
-    background: #fff;
+    padding: 24px 16px;
     border-right: 1px solid var(--line);
     overflow: auto;
   }
-  .tabs { display: flex; flex-direction: column; gap: 6px; }
-  .tab {
-    display: flex;
-    flex-direction: column;
-    align-items: flex-start;
-    gap: 1px;
-    padding: 9px 12px;
-    border: 1px solid transparent;
-    border-radius: 8px;
-    background: transparent;
-    text-align: left;
-  }
-  .tab:hover { background: #f2f5f9; border-color: transparent; color: var(--text); }
-  .tab.active { background: #eef4ff; border-color: #bfdbfe; color: var(--accent); }
-  .tab .port { font-weight: 600; }
-  .tab .url { font-size: 11px; color: var(--muted); }
-  .tab.active .url { color: #3b82f6; }
-  .sidebar .spacer { flex: 1; }
-  .sidebar button { width: 100%; }
-  .check {
+  .brand, .tab, .wait-option {
     display: flex;
     align-items: center;
-    gap: 6px;
-    font-size: 12px;
-    color: var(--muted);
+    gap: 10px;
+  }
+  .brand { padding: 0 7px; margin: 0 0 36px; font-size: 18px; }
+  .label { color: var(--muted); font-size: 12px; margin: 0 10px 10px; }
+  nav { display: grid; gap: 8px; }
+  .tab {
+    color: var(--text);
+    text-decoration: none;
+    border: 1px solid transparent;
+    border-radius: 10px;
+    padding: 12px;
+    background: #f7f8fb;
+  }
+  .tab svg { color: var(--muted); }
+  .tab small { display: block; font: 12px/1.6 Consolas, monospace; color: var(--muted); overflow-wrap: anywhere; }
+  .tab:hover { background: #f0f3fc; }
+  .tab[aria-current] { background: #eef2ff; border-color: #cdd7ff; color: var(--accent); }
+  .tab[aria-current] svg, .tab[aria-current] small { color: inherit; }
+  .tab[aria-current]::after {
+    content: '';
+    margin-left: auto;
+    width: 6px;
+    height: 6px;
+    border: solid currentColor;
+    border-width: 2px 2px 0 0;
+    transform: rotate(45deg);
+  }
+  .space { flex: 1; min-height: 30px; }
+  .tip { font-size: 12px; color: var(--muted); padding: 0 10px; }
+  .wait-option {
+    border-top: 1px solid var(--line);
+    padding: 14px 10px 8px;
+    font-size: 13px;
+    font-weight: 600;
     cursor: pointer;
   }
-  .check input { margin: 0; }
-  .tip { font-size: 11px; color: var(--muted); margin: 4px 0 0; word-break: break-all; }
-  .stage { flex: 1; min-width: 0; background: #eef1f5; position: relative; }
-  .stage iframe {
-    display: block;
-    width: 100%;
-    height: 100%;
-    border: 0;
-    background: #fff;
+  .wait-option input { width: 16px; height: 16px; margin: 0; accent-color: var(--accent); cursor: pointer; }
+  .current {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 6px;
+    margin-top: 18px;
+    padding: 14px 6px 0;
+    border-top: 1px solid var(--line);
   }
+  #address { grid-column: 1 / -1; overflow-wrap: anywhere; font-size: 12px; color: var(--muted); }
+  #reload { padding: 7px; display: flex; }
+  .stage { margin: 0; max-width: none; min-width: 0; min-height: 0; height: 100%; }
+  iframe { display: block; width: 100%; height: 100%; border: 0; background: var(--bg); }
   @media (max-width: 760px) {
-    main.console-main { flex-direction: column; }
-    .sidebar {
-      width: auto;
-      flex: 0 0 auto;
-      flex-direction: row;
-      align-items: center;
-      border-right: 0;
-      border-bottom: 1px solid var(--line);
-      overflow-x: auto;
-    }
-    .tab { flex: 0 0 auto; }
-    .sidebar .spacer { display: none; }
-    .sidebar button { width: auto; }
-    .sidebar .tip, .check { display: none; }
+    body { grid-template-columns: 100%; grid-template-rows: auto minmax(0, 1fr); height: 100dvh; }
+    aside { padding: 12px; border: 0; border-bottom: 1px solid var(--line); }
+    .brand { margin: 0 0 10px; font-size: 16px; padding: 0; }
+    .brand svg { width: 26px; height: 26px; }
+    .space, .tip, .label, .tab small, .tab svg, .tab[aria-current]::after { display: none; }
+    .wait-option { padding: 8px 0 0; border: 0; gap: 6px; }
+    nav { display: flex; overflow-x: auto; }
+    .tab { justify-content: center; padding: 7px; flex: 1; white-space: nowrap; font-size: 13px; }
+    .current { display: flex; margin-top: 8px; padding: 0; border: 0; }
+    #page { flex-shrink: 0; font-size: 12px; }
+    #address { font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; direction: rtl; }
+    #reload { order: 1; margin-left: auto; padding: 5px; }
   }
 </style>
 </head>
-<body class="console">
-<header class="console-header">
-  <h1>SSO 多端口联调台</h1>
-  <span class="hint">左侧每个 tab 是独立端口的业务页，右侧 iframe 加载；Cookie 不区分端口，用来验证一次登录能否跨端口授权</span>
-</header>
+<body>
+<aside>
+  <h1 class="brand">
+    <svg width="36" height="36" viewBox="0 0 36 36" aria-hidden="true">
+      <rect width="36" height="36" rx="10" fill="var(--accent)"/>
+      <path d="M18 6 28 10v7c0 6-5 10-10 13C13 27 8 23 8 17v-7Z M13 17l4 4 6-7" fill="none" stroke="white" stroke-width="2.2" stroke-linejoin="round" stroke-linecap="round"/>
+    </svg>
+    单点登录校验台
+  </h1>
+  <div class="label">业务入口</div>
+  <nav id="tabs" aria-label="切换业务入口"></nav>
+  <template id="tab">
+    <a class="tab" target="business">
+      <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true">
+        <rect x="2" y="3" width="20" height="7" rx="2"/><rect x="2" y="14" width="20" height="7" rx="2"/>
+        <path d="M6 6.5h2M6 17.5h2"/>
+      </svg>
+      <div><strong></strong><small></small></div>
+    </a>
+  </template>
+  <div class="current">
+    <strong id="page">业务展示页</strong>
+    <button id="reload" title="重新加载当前业务页" aria-label="重新加载当前业务页">
+      <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+        <path d="M20 10a8.5 8.5 0 1 0 0 5M20 4v6h-6"/>
+      </svg>
+    </button>
+    <code id="address"></code>
+  </div>
+  <div class="space"></div>
+  <label class="wait-option">
+    <input id="waitEnabled" type="checkbox" checked>
+    每步等待 3 秒
+  </label>
+  <div class="tip">
+    两个入口分别保存业务会话。登录后首次切换入口，观察能否跳过密码输入并完成换票。
+  </div>
+</aside>
 
-<main class="console-main">
-  <aside class="sidebar">
-    <div class="tabs" id="tabs"></div>
-    <div class="spacer"></div>
-    <button id="btnReload">刷新当前</button>
-    <button id="btnOpen">新窗口打开</button>
-    <label class="check"><input type="checkbox" id="autoRefresh" checked> 切换时刷新</label>
-    <p class="tip" id="current"></p>
-    <p class="tip">未启动的端口会显示空白。可用 <code>?ports=8888,8889</code> 调整端口列表。</p>
-  </aside>
-
-  <section class="stage">
-    <iframe id="frame" title="业务系统"></iframe>
-  </section>
+<main class="stage">
+  <iframe id="frame" name="business" title="业务展示与 SSO 登录"></iframe>
 </main>
 
-<script>
-  'use strict';
-
-  const DEFAULT_PORTS = ['8888', '8889', '8890'];
-  const PAGE = '/sso-client.html';
-
-  const tabsBox = document.getElementById('tabs');
+<script type="module">
+  const home = '/sso-client.html';
+  const pages = new Map([
+    [home, '业务展示页'],
+    ['/sso-login.html', 'SSO 登录页'],
+    ['/sso-callback.html', '授权回调页']
+  ]);
+  const tabs = document.getElementById('tabs');
   const frame = document.getElementById('frame');
-  const currentLabel = document.getElementById('current');
-  const autoRefresh = document.getElementById('autoRefresh');
+  const waitEnabled = document.getElementById('waitEnabled');
+  const waitKey = 'aio.sso.waitEnabled';
+  try { waitEnabled.checked = sessionStorage.getItem(waitKey) !== 'false'; }
+  catch { /* 禁用存储时使用默认值 */ }
+  const links = new Map();
+  let active;
+  let frameOrigin;
 
-  function parsePorts() {
-    const raw = new URLSearchParams(location.search).get('ports');
-    const ports = [];
-    for (const item of (raw || DEFAULT_PORTS.join(',')).split(',')) {
-      const port = item.trim();
-      if (/^\d{1,5}$/.test(port) && !ports.includes(port)) ports.push(port);
-    }
-    return ports.length ? ports : DEFAULT_PORTS.slice();
+  function syncWait() {
+    frame.contentWindow.postMessage({ type: 'aio:sso-wait', enabled: waitEnabled.checked }, frameOrigin);
   }
 
-  const ports = parsePorts();
-  let active = null;
-
-  function pageUrl(port) {
-    return location.protocol + '//' + location.hostname + ':' + port + PAGE;
-  }
-
-  function setActive(port, load) {
-    if (!port) return;
-    active = port;
-    for (const tab of tabsBox.children) {
-      tab.classList.toggle('active', tab.dataset.port === port);
-    }
-    currentLabel.textContent = pageUrl(port);
-    if (load) frame.src = pageUrl(port);
-  }
-
-  function open(port) {
-    if (port === active) {
-      if (autoRefresh.checked) frame.src = pageUrl(port);
-      return;
-    }
-    setActive(port, true);
-  }
-
-  for (const port of ports) {
-    const tab = document.createElement('button');
-    tab.type = 'button';
-    tab.className = 'tab';
-    tab.dataset.port = port;
-
-    const name = document.createElement('span');
-    name.className = 'port';
-    name.textContent = ':' + port;
-
-    const path = document.createElement('span');
-    path.className = 'url';
-    path.textContent = PAGE;
-
-    tab.append(name, path);
-    tab.addEventListener('click', () => open(port));
-    tabsBox.append(tab);
-  }
-
-  document.getElementById('btnReload').addEventListener('click', () => {
-    if (active) frame.src = pageUrl(active);
-  });
-  document.getElementById('btnOpen').addEventListener('click', () => {
-    if (active) window.open(pageUrl(active), '_blank', 'noopener');
+  waitEnabled.addEventListener('change', () => {
+    try {
+      sessionStorage.setItem(waitKey, String(waitEnabled.checked));
+    } catch { /* 禁用存储时仍然同步当前设置 */ }
+    syncWait();
   });
 
-  const ownPort = location.port;
-  setActive(ports.includes(ownPort) ? ownPort : ports[0], true);
+  function displayPage(origin, path) {
+    frameOrigin = origin;
+    document.getElementById('page').textContent = pages.get(path);
+    document.getElementById('address').textContent = origin + path;
+  }
+
+  function select(link) {
+    active?.removeAttribute('aria-current');
+    active = link;
+    active.setAttribute('aria-current', 'page');
+    displayPage(active.origin, home);
+    frame.src = active.href;
+  }
+
+  for (const host of ['127.0.0.1', 'localhost']) {
+    const link = document.getElementById('tab').content.firstElementChild.cloneNode(true);
+    const url = new URL(home, location.origin);
+    url.hostname = host;
+    link.href = url.href;
+    link.querySelector('strong').textContent = host === '127.0.0.1' ? '业务系统 A' : '业务系统 B';
+    link.querySelector('small').textContent = url.host;
+    link.addEventListener('click', event => {
+      event.preventDefault();
+      select(link);
+    });
+    links.set(url.origin, link);
+    tabs.append(link);
+  }
+
+  window.addEventListener('message', event => {
+    if (event.source !== frame.contentWindow || !links.has(event.origin)) return;
+    if (event.data?.type !== 'aio:sso-page' || !pages.has(event.data.path)) return;
+    displayPage(event.origin, event.data.path);
+    syncWait();
+  });
+  document.getElementById('reload').onclick = () => select(active);
+  select(links.get(location.origin) || links.values().next().value);
 </script>
 </body>
 </html>

@@ -14,5 +14,4 @@ public class SsoUserProjectLinkEntity extends BaseEntity {
     private Long id;
     private Long userId;
     private Long projectId;
-    private Boolean enabled;
 }
